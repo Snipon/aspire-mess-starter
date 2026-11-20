@@ -46,15 +46,16 @@ var previewApiKey = GeneratedSecret("preview-api-key"); // the web's key for dra
 const bool DemoContent = true;
 var demoContent = DemoContent ? "true" : "false";
 
-// Infrastructure containers (persistent so data and startup time survive AppHost restarts).
+// Infrastructure containers (persistent so data and startup time survive AppHost restarts). Volumes are named
+// explicitly: the default names hash the AppHost, which changed with Aspire upgrades and orphaned local data.
 var sql = builder.AddSqlServer("sql")
     .WithLifetime(ContainerLifetime.Persistent)
-    .WithDataVolume();
+    .WithDataVolume("aspire-test-sql-data");
 var db = sql.AddDatabase("umbraco");
 
 var meilisearch = builder.AddMeilisearch("meilisearch")
     .WithLifetime(ContainerLifetime.Persistent)
-    .WithDataVolume();
+    .WithDataVolume("aspire-test-meilisearch-data");
 
 // Log search. Apps get ConnectionStrings__seq and ship their OpenTelemetry logs and traces to Seq in addition to the
 // Aspire dashboard (ServiceDefaults AddSeqEndpoint). The host port (http://localhost:5342) is Seq's ingestion-only
@@ -62,7 +63,7 @@ var meilisearch = builder.AddMeilisearch("meilisearch")
 // below (http://localhost:5341, staff login).
 var seq = builder.AddSeq("seq", port: 5342)
     .WithLifetime(ContainerLifetime.Persistent)
-    .WithDataVolume()
+    .WithDataVolume("aspire-test-seq-data")
     .WithEnvironment("SEQ_API_INGESTIONPORT", "5341")
     .WithEndpoint("http", endpoint => endpoint.TargetPort = 5341)
     .WithUrlForEndpoint("http", url =>
@@ -86,7 +87,7 @@ const string ShopIssuer = KeycloakUrl + "/realms/shop";
 const string StaffOidcPath = "/realms/staff/protocol/openid-connect";
 var keycloak = builder.AddKeycloak("keycloak", port: 8080)
     .WithLifetime(ContainerLifetime.Persistent)
-    .WithDataVolume()
+    .WithDataVolume("aspire-test-keycloak-data")
     .WithRealmImport("./infra/keycloak")
     .WithEnvironment("KC_HOSTNAME", KeycloakUrl) // tokens carry this issuer, also when containers call keycloak:8080
     .WithEnvironment("KC_HOSTNAME_BACKCHANNEL_DYNAMIC", "true")
@@ -143,7 +144,7 @@ var seqProxy = builder.AddContainer("seq-proxy", "quay.io/oauth2-proxy/oauth2-pr
 // Commerce database (Drupal on PostgreSQL), persistent like the CMS database.
 var commerceDb = builder.AddPostgres("commerce-postgres")
     .WithLifetime(ContainerLifetime.Persistent)
-    .WithDataVolume()
+    .WithDataVolume("aspire-test-commerce-postgres-data")
     .AddDatabase("commercedb", "commerce");
 
 // Headless Umbraco CMS.
