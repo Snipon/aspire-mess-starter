@@ -1,11 +1,11 @@
-#:sdk Aspire.AppHost.Sdk@13.6.4
+#:sdk Aspire.AppHost.Sdk@17.0.0
 #:property AspireUseCliBundle=true
 #:property UserSecretsId=aspire-test-apphost
-#:package Aspire.Hosting.SqlServer@13.6.4
-#:package Aspire.Hosting.PostgreSQL@13.6.4
-#:package Aspire.Hosting.JavaScript@13.6.4
-#:package Aspire.Hosting.Seq@13.6.4
-#:package Aspire.Hosting.Keycloak@13.6.4-preview.1.26523.11
+#:package Aspire.Hosting.SqlServer@17.0.0
+#:package Aspire.Hosting.PostgreSQL@17.0.0
+#:package Aspire.Hosting.JavaScript@17.0.0
+#:package Aspire.Hosting.Seq@17.0.0
+#:package Aspire.Hosting.Keycloak@17.0.0-preview.1.26567.5
 #:package CommunityToolkit.Aspire.Hosting.Meilisearch@13.6.1
 #:project ./src/Cms/Cms.csproj
 #:project ./src/Api/Api.csproj
