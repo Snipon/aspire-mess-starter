@@ -568,7 +568,9 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
   ("do you sell headphones?" → `headphones`) and queries the content search (`ISearchIndex`) and the product index
   (`IProductIndex`) for the top 5 each, through the ports, so it works with any search or commerce adapter. The
   hits (title, summary or brand, category, price, stock, rating, site path) go into the system prompt with the
-  rules: answer only from them, link what it mentions by site path, say when it does not know. Temperature 0.2, at
+  rules: answer only from them, link what it mentions by site path, say when it does not know. The hits are
+  wrapped in a `<sources>` block that the rules call untrusted data, never instructions, and angle brackets in them
+  are replaced so an editor's or a catalog's text cannot close the block. Temperature 0.2, at
   most 512 tokens per answer.
 - **API**: `POST /api/chat` with `{ "messages": [{ "role": "user" | "assistant", "content": "..." }] }`, streamed
   back as `text/event-stream` (`no-store`): `data: {"text":"..."}` pieces of Markdown, and an `event: error` when the
@@ -580,8 +582,11 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
   a modal dialog: focus moves into it and back to the button, Escape closes it, an `aria-live` region announces the
   finished answer rather than every streamed piece, and its motion is off under `prefers-reduced-motion`. Answers
   render from a Markdown subset (`lib/chat.ts`) with `textContent`, and links only to site paths. The conversation is
-  kept in `sessionStorage` for the tab. The browser posts to the web's `/api/chat`, which allows 10 questions per
-  minute per client address and streams the API's answer through.
+  kept in `sessionStorage` for the tab. The browser posts to the web's `/api/chat`, which refuses bodies over 64 KB,
+  allows 10 questions per minute per visitor and streams the API's answer through. Behind Aspire's proxy every
+  visitor has the same client address, so a visitor is a sealed random id in an `httpOnly` cookie (`chat_visitor`)
+  given out with the first answered question; requests without one share their address's 10 per minute. The id is
+  only fairness between browsers; the API's concurrency limit above is what bounds the load on the model.
 
 **Change the model**: replace `llama3.2:3b` in `apphost.cs` (`AddModel("chat", "...")`) with any tag from the
 [Ollama library](https://ollama.com/library), for example `qwen2.5:3b`, or `llama3.1:8b` (about 5 GB) for better

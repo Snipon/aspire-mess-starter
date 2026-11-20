@@ -212,7 +212,10 @@ import { InputVariants } from '@/components/starwind/input';
       });
       // Escape, the close button and a click on the backdrop; the browser returns focus to the opener.
       this.dialog.addEventListener('close', () => this.opener.setAttribute('aria-expanded', 'false'));
-      this.dialog.addEventListener('click', (e) => e.target === this.dialog && this.dialog.close());
+      // Only a press that starts on the backdrop closes: a drag out of the panel (selecting text) ends on the dialog too.
+      let downOnBackdrop = false;
+      this.dialog.addEventListener('pointerdown', (e) => (downOnBackdrop = e.target === this.dialog));
+      this.dialog.addEventListener('click', (e) => downOnBackdrop && e.target === this.dialog && this.dialog.close());
       this.querySelector('[data-close]')!.addEventListener('click', () => this.dialog.close());
       this.querySelector('[data-clear]')!.addEventListener('click', () => {
         this.answering?.abort();
@@ -226,7 +229,8 @@ import { InputVariants } from '@/components/starwind/input';
       this.input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
-          this.querySelector('form')!.requestSubmit();
+          // While answering, Enter keeps the next question in the box; only the stop button stops the answer.
+          if (!this.answering) this.querySelector('form')!.requestSubmit();
         }
       });
       this.querySelector('form')!.addEventListener('submit', (e) => {
@@ -331,8 +335,12 @@ import { InputVariants } from '@/components/starwind/input';
       if (answer) {
         this.turns.push({ role: 'assistant', content: answer });
         saveTurns(this.turns);
-      } else if (!error) {
-        error = 'Stopped.';
+      } else {
+        // Nothing to keep: forget the question so a reload does not show it unanswered and a retry does not send it twice.
+        this.turns.pop();
+        saveTurns(this.turns);
+        if (!this.input.value) this.input.value = question;
+        error ||= 'Stopped.';
       }
       if (error) reply.fail(error);
       this.status.textContent = [answer && plainText(parseMarkdown(answer)), error].filter(Boolean).join(' ');
