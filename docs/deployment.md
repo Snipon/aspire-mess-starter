@@ -232,13 +232,9 @@ only assigned users can sign in.
 - **Seq**: see [Seq](#seq). Only `admin` gets in.
 - **web (staff bar)**: staff sign in at `<web url>/auth/staff/login`; editors get the content
   shortcuts, admins also the logs and the system status. There is no shop admin shortcut until
-  Drupal Commerce is deployed; set `IDP_ADMIN_URL` (e.g. the Entra admin center) for a users link.
-- **Commerce (Drupal)** is not deployed to Azure yet, so it has no app registration. When it is,
-  add a `commerce` entry to `local.staff_apps` (redirect `<commerce url>/openid-connect/sso`) and set
-  `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ISSUER` (= `local.staff_authority`),
-  `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT`, `OIDC_END_SESSION_ENDPOINT`
-  (`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/{authorize,token,logout}`) and
-  `DRUPAL_REVERSE_PROXY=true` on its container app.
+  nopCommerce is deployed; set `IDP_ADMIN_URL` (e.g. the Entra admin center) for a users link.
+- **Commerce (nopCommerce)** is not deployed to Azure yet. Its admin (`/admin`) signs in with
+  nopCommerce's own email and password (no staff SSO), so it has no app registration.
 
 **Customers (Entra External ID, optional).** Terraform cannot create the external tenant. Create
 one in the portal, then sign in to it once and set `customer_tenant_id`:
@@ -259,7 +255,7 @@ password) and add the `<name>-web` application to it. The issuer defaults to
 `<issuer>/.well-known/openid-configuration` and the tokens' `iss`, otherwise set
 `customer_authority`. Without `customer_tenant_id` none of this is created: the site has no
 sign-in and the api treats every request as a guest. The api's shop endpoints stay off in Azure
-until Drupal Commerce is deployed (`Providers__Commerce=None`), so signed-in customers have no
+until nopCommerce is deployed (`Providers__Commerce=None`), so signed-in customers have no
 orders yet.
 
 ## Updating the application

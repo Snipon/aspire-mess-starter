@@ -376,7 +376,7 @@ resource "azurerm_container_app" "api" {
         value = "Meilisearch"
       }
       env {
-        # Drupal Commerce is not deployed (local only), so the shop endpoints are off.
+        # nopCommerce is not deployed (local only), so the shop endpoints are off.
         name  = "Providers__Commerce"
         value = "None"
       }
@@ -524,8 +524,8 @@ resource "azurerm_container_app" "web" {
         name        = "PREVIEW_API_KEY"
         secret_name = "preview-api-key"
       }
-      # Staff bar (src/Web/src/lib/staff.ts): staff sign-in with Entra ID and the back offices it links to. Drupal
-      # Commerce is not deployed (no shop admin shortcut).
+      # Staff bar (src/Web/src/lib/staff.ts): staff sign-in with Entra ID and the back offices it links to. nopCommerce
+      # is not deployed (no shop admin shortcut).
       env {
         name  = "STAFF_OIDC_AUTHORITY"
         value = local.staff_authority

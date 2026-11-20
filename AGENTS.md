@@ -7,14 +7,14 @@ version of what to run, what not to touch and how changes flow through the stack
 
 | Path | What |
 | --- | --- |
-| `apphost.cs` | Aspire AppHost (file-based): sql, meilisearch, seq, commerce-postgres, cms, commerce, api, web |
+| `apphost.cs` | Aspire AppHost (file-based): sql, meilisearch, seq, keycloak, cms, commerce, api, web |
 | `src/Cms` | Headless Umbraco 18. Schema in `uSync/v18`; seeding, webhooks and Delivery API query extensions in `Headless/` |
-| `src/Commerce` | Drupal 11 + Commerce 3 image. Schema, seeder, fake card and JSON endpoints in `web/modules/custom/headless_commerce` |
+| `src/Commerce` | nopCommerce 4.90 image. Schema, settings, seeder, fake card and JSON endpoints in the `Nop.Plugin.Misc.Headless` plugin |
 | `src/Api` | .NET 10 minimal API. `Contracts/` is the public contract; `Content/`, `Search/` and `Commerce/` hold the ports (`IContentSource`, `ISearchIndex`, `ICommerceSource`, `IProductIndex`) and their adapters |
 | `src/Web` | Astro 7 SSR + Tailwind 4 + Starwind UI (no UI framework). Talks only to the API (server-side) |
 | `infra/terraform` | Azure deployment |
 | `.template.config` | `dotnet new` template: project name forms, `--demo`, random host ports |
-| `tests/Api.Tests` | xUnit tests for the API (fixtures captured from Umbraco in `Fixtures/delivery`, from Drupal in `Fixtures/drupal`) |
+| `tests/Api.Tests` | xUnit tests for the API (fixtures captured from Umbraco in `Fixtures/delivery`, in the commerce plugin's shape in `Fixtures/nopcommerce`) |
 
 ## Commands
 
@@ -58,21 +58,17 @@ restart. The web runs `npm run dev` and hot-reloads.
 5. **Demo content** (optional): `ContentSeeder.cs`; it must stay idempotent and top up existing installs.
 6. **Docs**: README content model table and API section.
 
-## Changing the commerce backend (Drupal)
+## Changing the commerce backend (nopCommerce)
 
-- Product fields, vocabularies, store and gateway are created in code by `headless_commerce/src/Schema.php`
-  (`ensure()` only adds what is missing). Add the field there, add a `hook_update_N()` in `headless_commerce.install`
-  that calls `Schema::ensure()`, and export it in `ProductExporter`; the entrypoint runs `drush updatedb` on start.
-- Endpoint shapes are mirrored by `src/Api/Commerce/Drupal/DrupalModels.cs`; there is no generated client, so update
-  both sides and the fixtures in `tests/Api.Tests/Fixtures/drupal`.
-- Composer changes: there is no local PHP toolchain, so update `composer.json`/`composer.lock` inside the base image:
-
-  ```sh
-  podman run --rm -v ./src/Commerce:/out docker.io/library/drupal:11-php8.4-apache sh -c '
-    docker-php-ext-install bcmath >/dev/null && cp /out/composer.json /out/composer.lock /opt/drupal/ && cd /opt/drupal &&
-    COMPOSER_ALLOW_SUPERUSER=1 composer require --no-interaction "drupal/<module>:^1" && cp composer.json composer.lock /out/'
-  ```
-- The image lints the module's PHP on build. Rebuild by restarting the AppHost (`commerce` is a Dockerfile resource).
+- Everything headless lives in the plugin `src/Commerce/Nop.Plugin.Misc.Headless`: the JSON endpoints, the fake card,
+  the customer mapping and the admin shortcut `/admin/headless/product-by-sku/{sku}`. Schema and settings (product
+  attributes, currency, payment) are created by the plugin's install and update steps, which only add what is missing;
+  add a field there so existing databases get it on the next start.
+- Demo products are seeded through `POST /headless/seed` (only with `DEMO_CONTENT=true`); it must stay idempotent.
+- Endpoint shapes are mirrored by `src/Api/Commerce/NopCommerce/NopCommerceModels.cs`; there is no generated client, so
+  update both sides and the fixtures in `tests/Api.Tests/Fixtures/nopcommerce`. Responses are camelCase
+  (System.Text.Json web defaults, not nopCommerce's MVC settings).
+- Rebuild the image by restarting the AppHost (`commerce` is a Dockerfile resource).
 
 ## Rules
 
@@ -82,7 +78,7 @@ restart. The web runs `npm run dev` and hot-reloads.
 - **Secrets**: all secrets are Aspire parameters in the AppHost user secrets (`scripts/init-secrets.sh`). Never put
   them in `appsettings*.json`, `.env` or code, and never read or print their values; ask the user to run
   `aspire secret get ...` themselves when one is needed.
-- **Demo content is opt-in** (`DemoContent:Enabled` for the CMS and `DEMO_CONTENT` for Drupal, from `DemoContent` in
+- **Demo content is opt-in** (`DemoContent:Enabled` for the CMS and `DEMO_CONTENT` for nopCommerce, from `DemoContent` in
   `apphost.cs` and `local.demo_content` in `containerapps.tf`). Core code must work with an empty CMS and an empty
   catalog.
 - **Adapters stay neutral**: nothing outside `Content/Umbraco` and `Search/Meilisearch` knows about Umbraco or
@@ -91,13 +87,13 @@ restart. The web runs `npm run dev` and hot-reloads.
   `Cache-Control: no-store`. Pages still render nothing per visitor (cart, checkout, the cart and session cookies, the
   signed-in customer): the header's cart count and mini cart (`MiniCart.astro`) and account menu (`AccountMenu.astro`)
   are fetched in the browser from `/api/cart` and `/api/me` (`no-store`), never rendered server-side.
-- **Commerce calls are not idempotent**: the Drupal client retries GETs only. Never add retries to cart or checkout
+- **Commerce calls are not idempotent**: the nopCommerce client retries GETs only. Never add retries to cart or checkout
   calls.
 - **Design scale**: spacing, sizes, type, radii and widths are Fibonacci steps named by px (`p-13`, `text-21`,
   `rounded-5`, `max-w-610`; see README "UI components"). Tailwind's default steps (`p-4`, `text-sm`, `rounded-lg`)
   do not exist; use `cn`/`tv` from `@/lib/utils`.
 - **Style**: match the surrounding code (comment density, naming, file-scoped namespaces, records for contracts).
   Keep changes minimal; no new dependencies for a few lines of code.
-- **Persistent containers** (sql, meilisearch, seq, commerce-postgres) hold local data; do not remove them or their volumes without
-  asking.
+- **Persistent containers** (sql, meilisearch, seq, keycloak) and the commerce volumes hold local data; do not remove
+  them or their volumes without asking.
 - Aspire-specific agent skills live in `.agents/skills` (orchestration, monitoring, deployment).
