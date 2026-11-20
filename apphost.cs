@@ -59,8 +59,8 @@ var meilisearch = builder.AddMeilisearch("meilisearch")
     .WithDataVolume("aspire-test-meilisearch-data");
 
 // Local LLM for the website's chat (Ollama). The model (about 2 GB) is pulled into the volume on the first start; the
-// API does not wait for it, so the chat answers 503/errors until it is ready while the rest of the site runs. Docker on
-// macOS has no GPU passthrough, so it runs on the CPU (WithGPUSupport is left off on purpose).
+// API does not wait for it: until it is there the chat says it is not available, and the rest of the site runs. Docker
+// and Podman on macOS have no GPU passthrough, so it runs on the CPU (WithGPUSupport is left off on purpose).
 var chatModel = builder.AddOllama("ollama")
     .WithLifetime(ContainerLifetime.Persistent)
     .WithDataVolume("aspire-test-ollama-data")
@@ -254,6 +254,7 @@ var web = builder.AddJavaScriptApp("web", "./src/Web", "dev")
     .WithEnvironment("COMMERCE_ADMIN_URL", commerce.GetEndpoint("http"))
     .WithEnvironment("LOGS_URL", seqProxy.GetEndpoint("http"))
     .WithEnvironment("IDP_ADMIN_URL", $"{KeycloakUrl}/admin/staff/console/")
+    .WithEnvironment("CHAT_ENABLED", "true") // the API has a chat model (ollama above); off where this is unset
     .WithEnvironment("ASTRO_TELEMETRY_DISABLED", "1") // Astro CLI usage pings would otherwise show up as fetch spans
     .WithReference(seq)
     .WaitFor(api);
