@@ -444,6 +444,10 @@ thumbnails) are named volumes. Nothing about it is configured by hand:
   up for it, so the staff realm has no `commerce` client any more (an existing Keycloak keeps the old one, since realms
   import only on first start; delete it in the admin console). `GET /admin/headless/product-by-sku/{sku}` redirects
   to the product's edit page (the staff bar's Edit product shortcut).
+- **Upgrading from Drupal Commerce**: Aspire does not remove persistent containers the AppHost no longer declares, so
+  an existing install keeps the old Drupal database container running. Optionally remove it and its volumes yourself
+  (this deletes the old Drupal catalog and orders):
+  `podman rm -f commerce-postgres-<hash> && podman volume rm aspire-test-commerce-postgres-data commerce-files`.
 
 **Fake payment.** Checkout validates the card like a form would (Luhn, expiry not in the past, 3–4 digit CVC) and then
 decides by number: `4242 4242 4242 4242` (and any other valid number) is approved, `4000 0000 0000 0002` is declined,

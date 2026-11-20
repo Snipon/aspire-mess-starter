@@ -46,12 +46,15 @@ generate() {
 path_hash=$(printf '%s' "$(pwd -P)/$apphost.csproj" | tr '[:upper:]' '[:lower:]' | openssl dgst -sha256 -r | cut -d' ' -f1)
 runtime=${ASPIRE_CONTAINER_RUNTIME:-podman}
 
+# The nopcommerce database lives on the sql volume too, so a sql reset also drops the commerce volumes: a kept
+# App_Data still holds nop's saved connection string, and nop would skip installing into the empty database.
 reset_commands() {
-  local resource=$1
+  local resource=$1 volumes="aspire-test-$1-data"
+  [[ $resource == sql ]] && volumes+=" aspire-test-commerce-data aspire-test-commerce-images"
   cat <<EOF
     aspire stop
     $runtime rm -f $resource-${path_hash:0:8}
-    $runtime volume rm apphost-${path_hash:0:10}-$resource-data
+    $runtime volume rm $volumes
 EOF
 }
 
