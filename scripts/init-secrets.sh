@@ -16,9 +16,9 @@ apphost=apphost.cs
 # Aspire parameter names: ours from apphost.cs, plus the ones SQL Server and Meilisearch create (<resource>-password,
 # <resource>-masterKey).
 params=(umbraco-admin-email umbraco-admin-password delivery-api-key hmac-secret webhook-secret reindex-secret
-  commerce-admin-password commerce-api-key commerce-hash-salt idp-admin-password cms-oidc-secret
-  commerce-oidc-secret seq-oidc-secret seq-proxy-cookie-secret web-oidc-secret web-staff-oidc-secret web-session-secret preview-api-key sql-password
-  meilisearch-masterKey commerce-postgres-password keycloak-password)
+  commerce-admin-password commerce-api-key idp-admin-password cms-oidc-secret seq-oidc-secret seq-proxy-cookie-secret
+  web-oidc-secret web-staff-oidc-secret web-session-secret preview-api-key sql-password meilisearch-masterKey
+  keycloak-password)
 
 secret() { aspire secret "$@" --apphost "$apphost" --nologo --non-interactive; }
 
@@ -88,7 +88,7 @@ if [[ ${1:-} == --rotate ]]; then
   [[ " ${params[*]} " == *" $name "* ]] || { echo "Unknown parameter '$name'. One of: ${params[*]}" >&2; exit 1; }
 
   case $name in
-    sql-password | meilisearch-masterKey | commerce-postgres-password)
+    sql-password | meilisearch-masterKey)
       resource=${name%-*}
       echo "WARNING: $name is set when the persistent '$resource' container and its data volume are first created." >&2
       echo "A new value only works after removing both (this deletes the data; the search index is rebuilt by the api):" >&2

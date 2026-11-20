@@ -55,35 +55,6 @@
       ]
     },
     {
-      "clientId": "commerce",
-      "name": "Drupal Commerce admin",
-      "protocol": "openid-connect",
-      "publicClient": false,
-      "clientAuthenticatorType": "client-secret",
-      "secret": "${COMMERCE_OIDC_SECRET}",
-      "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": false,
-      "redirectUris": ["http://localhost:8081/openid-connect/sso"],
-      "attributes": { "post.logout.redirect.uris": "http://localhost:8081/*" },
-      "defaultClientScopes": ["basic", "profile", "email"],
-      "protocolMappers": [
-        {
-          "name": "roles",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-usermodel-realm-role-mapper",
-          "config": {
-            "claim.name": "roles",
-            "multivalued": "true",
-            "jsonType.label": "String",
-            "id.token.claim": "true",
-            "access.token.claim": "true",
-            "userinfo.token.claim": "true",
-            "introspection.token.claim": "true"
-          }
-        }
-      ]
-    },
-    {
       "clientId": "seq",
       "name": "Seq (oauth2-proxy)",
       "protocol": "openid-connect",
