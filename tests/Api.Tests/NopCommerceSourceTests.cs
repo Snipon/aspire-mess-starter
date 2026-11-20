@@ -1,21 +1,21 @@
 using System.Net;
 using Api.Commerce;
-using Api.Commerce.Drupal;
+using Api.Commerce.NopCommerce;
 using Api.Contracts;
 using Microsoft.Extensions.Options;
 
 namespace Api.Tests;
 
-/// <summary>Calls made by the Drupal commerce adapter, answered with JSON captured from the headless_commerce module.</summary>
-public sealed class DrupalCommerceSourceTests
+/// <summary>Calls made by the nopCommerce adapter, answered with JSON in the shape of the Misc.Headless plugin's endpoints.</summary>
+public sealed class NopCommerceSourceTests
 {
     private readonly StubHandler _handler = new();
-    private readonly DrupalCommerceSource _source;
+    private readonly NopCommerceSource _source;
 
-    public DrupalCommerceSourceTests()
+    public NopCommerceSourceTests()
     {
-        var http = new HttpClient(_handler) { BaseAddress = new Uri("http://drupal/") };
-        _source = new DrupalCommerceSource(http, Options.Create(new DrupalOptions { PublicBaseUrl = "https://shop.example.com/" }));
+        var http = new HttpClient(_handler) { BaseAddress = new Uri("http://commerce/") };
+        _source = new NopCommerceSource(http, Options.Create(new NopCommerceOptions { PublicBaseUrl = "https://shop.example.com/" }));
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -26,12 +26,12 @@ public sealed class DrupalCommerceSourceTests
     [InlineData("dg00001", "DG00001")]
     [InlineData("nomad-", null)]
     [InlineData("nomad-dg.1", null)]
-    public void Sku_is_the_last_slug_segment(string slug, string? sku) => Assert.Equal(sku, DrupalCommerceSource.SkuFromSlug(slug));
+    public void Sku_is_the_last_slug_segment(string slug, string? sku) => Assert.Equal(sku, NopCommerceSource.SkuFromSlug(slug));
 
     [Fact]
     public async Task Maps_a_product_with_specs_stats_money_and_public_image()
     {
-        _handler.Respond(HttpStatusCode.OK, "drupal/product.json");
+        _handler.Respond(HttpStatusCode.OK, "nopcommerce/product.json");
 
         var product = await _source.GetProductAsync("anything-dg00001", Ct);
 
@@ -44,7 +44,7 @@ public sealed class DrupalCommerceSourceTests
         Assert.Equal(new ProductStats(3.7, 148, 1892, 3.2), product.Stats);
         Assert.Equal(10, product.Specs.Length);
         Assert.Equal(new ProductSpec("Memory", "64", "GB"), product.Specs[1]);
-        Assert.Equal("https://shop.example.com/sites/default/files/products/laptops-3.jpg", product.Image?.Url);
+        Assert.Equal("https://shop.example.com/images/thumbs/0000012_laptops-3.jpeg", product.Image?.Url);
         Assert.Equal(new DateOnly(2022, 6, 2), product.ReleaseDate);
         Assert.Contains("<h2>Highlights</h2>", product.DescriptionHtml);
         Assert.Contains("<strong>Processor:</strong>", product.DescriptionHtml);
@@ -62,7 +62,7 @@ public sealed class DrupalCommerceSourceTests
     [Fact]
     public async Task Empty_cart_has_zero_totals_and_the_token_is_returned_once()
     {
-        _handler.Respond(HttpStatusCode.Created, "drupal/cart-empty.json");
+        _handler.Respond(HttpStatusCode.Created, "nopcommerce/cart-empty.json");
 
         var created = await _source.CreateCartAsync(Ct);
 
@@ -74,7 +74,7 @@ public sealed class DrupalCommerceSourceTests
     [Fact]
     public async Task Cart_calls_send_the_token_and_map_lines()
     {
-        _handler.Respond(HttpStatusCode.OK, "drupal/cart.json");
+        _handler.Respond(HttpStatusCode.OK, "nopcommerce/cart.json");
 
         var result = await _source.AddItemAsync("08ed21f5-ec3d-472d-b31e-b973e6cb46f7", "tok", "DG00001", 2, Ct);
 
@@ -94,7 +94,7 @@ public sealed class DrupalCommerceSourceTests
     [InlineData(HttpStatusCode.Conflict, CommerceErrorKind.Conflict)]
     public async Task Refusals_become_typed_errors(HttpStatusCode status, CommerceErrorKind kind)
     {
-        _handler.Respond(status, "drupal/checkout-invalid.json");
+        _handler.Respond(status, "nopcommerce/checkout-invalid.json");
 
         var result = await _source.CheckoutAsync("08ed21f5-ec3d-472d-b31e-b973e6cb46f7", "tok",
             new CheckoutRequest("x", new CustomerName("", ""), new PostalAddress("", null, "", "", null, "US"), new PaymentCard("1", 1, 2020, "1")), null, Ct);
@@ -108,8 +108,8 @@ public sealed class DrupalCommerceSourceTests
     [Fact]
     public async Task Checkout_sends_the_customer_and_guests_send_none()
     {
-        _handler.Respond(HttpStatusCode.OK, "drupal/receipt.json");
-        _handler.Respond(HttpStatusCode.OK, "drupal/receipt.json");
+        _handler.Respond(HttpStatusCode.OK, "nopcommerce/receipt.json");
+        _handler.Respond(HttpStatusCode.OK, "nopcommerce/receipt.json");
         var request = new CheckoutRequest("ada@example.com", new CustomerName("Ada", "Lovelace"),
             new PostalAddress("1 Main St", null, "Springfield", "12345", null, "US"), new PaymentCard("4242424242424242", 12, 2030, "123"));
 
@@ -132,7 +132,7 @@ public sealed class DrupalCommerceSourceTests
     [Fact]
     public async Task Maps_the_customers_orders_page()
     {
-        _handler.Respond(HttpStatusCode.OK, "drupal/orders.json");
+        _handler.Respond(HttpStatusCode.OK, "nopcommerce/orders.json");
 
         var page = await _source.GetOrdersAsync(new CustomerIdentity("5f0c6b1e-sub", null), 2, 10, Ct);
 
@@ -148,10 +148,17 @@ public sealed class DrupalCommerceSourceTests
     [Theory]
     [InlineData("completed", "completed")]
     [InlineData("canceled", "canceled")]
-    [InlineData("fulfillment", "processing")]
-    [InlineData("validation", "processing")]
+    [InlineData("processing", "processing")]
+    [InlineData("pending", "processing")]
     public void Order_states_map_to_the_contracts_statuses(string state, string expected) =>
-        Assert.Equal(expected, DrupalCommerceSource.ToOrderStatus(state));
+        Assert.Equal(expected, NopCommerceSource.ToOrderStatus(state));
+
+    [Theory]
+    [InlineData("1487.99")]
+    [InlineData("1487.990000")] // six places still parse
+    [InlineData("1487.985")]
+    public void Money_amounts_parse_with_two_or_more_places(string amount) =>
+        Assert.Equal(new Money(1487.99m, "USD"), NopCommerceSource.ToMoney(new NopMoney(amount, "USD")));
 
     [Fact]
     public async Task Server_errors_throw()
@@ -175,7 +182,7 @@ public sealed class DrupalCommerceSourceTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add($"{request.Method} {request.RequestUri!.PathAndQuery}");
-            if (request.Headers.TryGetValues(DrupalCommerceSource.CartTokenHeader, out var tokens))
+            if (request.Headers.TryGetValues(NopCommerceSource.CartTokenHeader, out var tokens))
             {
                 CartTokens.AddRange(tokens);
             }

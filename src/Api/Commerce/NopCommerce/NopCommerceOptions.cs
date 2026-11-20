@@ -1,16 +1,16 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace Api.Commerce.Drupal;
+namespace Api.Commerce.NopCommerce;
 
-public sealed class DrupalOptions
+public sealed class NopCommerceOptions
 {
-    public const string SectionName = "Drupal";
+    public const string SectionName = "NopCommerce";
 
     /// <summary>Base address the API calls (the commerce container's endpoint).</summary>
     [Required]
     public string BaseUrl { get; set; } = string.Empty;
 
-    /// <summary>Public base URL of the Drupal site, for product image URLs that browsers load.</summary>
+    /// <summary>Public base URL of the nopCommerce site, for product image URLs that browsers load.</summary>
     [Required]
     public string PublicBaseUrl { get; set; } = string.Empty;
 

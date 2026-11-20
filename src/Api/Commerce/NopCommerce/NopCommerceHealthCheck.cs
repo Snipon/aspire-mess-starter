@@ -1,9 +1,9 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Commerce.Drupal;
+namespace Api.Commerce.NopCommerce;
 
-/// <summary>Commerce dependency check: Drupal's unauthenticated /headless/health.</summary>
-public sealed class DrupalHealthCheck(HttpClient http) : IHealthCheck
+/// <summary>Commerce dependency check: the nopCommerce plugin's unauthenticated /headless/health.</summary>
+public sealed class NopCommerceHealthCheck(HttpClient http) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct)
     {
@@ -14,7 +14,7 @@ public sealed class DrupalHealthCheck(HttpClient http) : IHealthCheck
         }
         catch (HttpRequestException)
         {
-            // Returned rather than thrown, like UmbracoHealthCheck: no error log on every check while Drupal is down.
+            // Returned rather than thrown, like UmbracoHealthCheck: no error log on every check while nopCommerce is down.
             return new HealthCheckResult(context.Registration.FailureStatus);
         }
     }

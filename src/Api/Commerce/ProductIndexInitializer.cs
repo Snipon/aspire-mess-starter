@@ -3,7 +3,7 @@ namespace Api.Commerce;
 /// <summary>
 /// Fills the product index from the commerce source on startup and rebuilds it every <c>Commerce:ReindexInterval</c>
 /// (default 10 minutes, <c>00:00:00</c> disables it) and whenever it is found empty. Stock and sales change with every
-/// order, so checkout also re-indexes the products it sold (see CommerceEndpoints). Failures, such as Drupal still
+/// order, so checkout also re-indexes the products it sold (see CommerceEndpoints). Failures, such as nopCommerce still
 /// installing or seeding, are logged and retried with backoff; they never stop the API.
 /// </summary>
 public sealed class ProductIndexInitializer(IServiceScopeFactory scopes, IConfiguration configuration, ILogger<ProductIndexInitializer> logger)
