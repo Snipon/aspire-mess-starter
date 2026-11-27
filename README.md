@@ -162,6 +162,7 @@ aspire secret list                             # or: aspire secret get Parameter
 | `commerce-api-key` | 32 random alphanumeric characters (the API's key for the nopCommerce plugin) |
 | `seq-proxy-cookie-secret` | 32 random alphanumeric characters (oauth2-proxy's cookie key for the Seq login) |
 | `web-staff-oidc-secret` | 32 random alphanumeric characters (client secret of `web-staff`, the website's staff sign-in) |
+| `commerce-oidc-secret` | 32 random alphanumeric characters (client secret of `commerce`, the nopCommerce admin's staff sign-in; see [Admin sign-in](#admin-sign-in-staff-realm)) |
 | `web-session-secret` | 32 random alphanumeric characters (encrypts the web's customer session cookie; rotating it signs every customer out) |
 | `preview-api-key` | 32 random alphanumeric characters (the web's key for draft content on the API, see [Preview](#preview)) |
 | `sql-password`, `meilisearch-masterKey` | 32 random alphanumeric characters (Aspire's own parameters for `sql` and `meilisearch`) |
@@ -210,7 +211,7 @@ aspire start
 | Seq (log search) | `http://localhost:5341` (staff login, role `admin`); `http://localhost:5342` is log ingestion only |
 | Website | `http://localhost:8082` (the `web` resource) |
 | Umbraco backoffice | `https://localhost:44350/umbraco` (or `http://localhost:28048/umbraco`) |
-| nopCommerce admin | `http://localhost:8081/admin`: nopCommerce's own login, email = `Parameters:umbraco-admin-email`, password = `Parameters:commerce-admin-password` (no staff single sign-on) |
+| nopCommerce admin | `http://localhost:8081/admin`: "Sign in with staff account" with Keycloak user `admin`, password = `Parameters:idp-admin-password`; or nopCommerce's own login, email = `Parameters:umbraco-admin-email`, password = `Parameters:commerce-admin-password` (see [Admin sign-in](#admin-sign-in-staff-realm)) |
 | Backoffice login | user `admin@example.com` (parameter `umbraco-admin-email`), password = `Parameters:umbraco-admin-password` from the user secrets; or "Single sign-on" with Keycloak user `admin`, password = `Parameters:idp-admin-password` (see [Backoffice sign-in](#backoffice-sign-in-oidc)) |
 | API reference (Scalar) | `http://localhost:5194/scalar` |
 | OpenAPI document | `http://localhost:5194/openapi/v1.json` |
@@ -441,14 +442,57 @@ thumbnails) are named volumes. Nothing about it is configured by hand:
   `GET /headless/products?offset=&limit=`, `GET /headless/products/{sku}`, carts addressed by id plus a random token
   (wrong tokens look like unknown carts), checkout and `GET /headless/orders`. Responses are camelCase JSON and
   `no-store`. Product images are nopCommerce thumbnails served by the commerce site (one size, no `srcset`).
-- **Admin**: `<commerce url>/admin` with nopCommerce's own email and password login; staff single sign-on is not wired
-  up for it, so the staff realm has no `commerce` client any more (an existing Keycloak keeps the old one, since realms
-  import only on first start; delete it in the admin console). `GET /admin/headless/product-by-sku/{sku}` redirects
-  to the product's edit page (the staff bar's Edit product shortcut).
+- **Admin**: `<commerce url>/admin`, signed in through the staff realm or with nopCommerce's own email and password
+  (see [Admin sign-in](#admin-sign-in-staff-realm)). `GET /admin/headless/product-by-sku/{sku}` redirects to the
+  product's edit page (the staff bar's Edit product shortcut).
 - **Upgrading from Drupal Commerce**: Aspire does not remove persistent containers the AppHost no longer declares, so
   an existing install keeps the old Drupal database container running. Optionally remove it and its volumes yourself
   (this deletes the old Drupal catalog and orders):
   `podman rm -f commerce-postgres-<hash> && podman volume rm aspire-test-commerce-postgres-data commerce-files`.
+
+### Admin sign-in (staff realm)
+
+The `ExternalAuth.Staff` plugin (`src/Commerce/Nop.Plugin.ExternalAuth.Staff`) adds "Sign in with staff account" to
+nopCommerce's login page, where `/admin` sends signed-out visitors. It is generic OpenID Connect and off unless
+`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_ISSUER` are set (then only the password login exists); the AppHost
+sets them (client `commerce` of the staff realm, secret parameter `commerce-oidc-secret`). Code flow with the client
+secret and PKCE, callback `/signin-oidc-staff`, scopes `openid profile email`; the ID token must come from
+`OIDC_ISSUER` for this client and is checked against the realm's signing keys. The browser signs in at
+`https://localhost:8080`, while the container reads the discovery document from `OIDC_METADATA_ADDRESS` (the
+container network, `keycloak.dev.internal`), which lists that host for the token endpoint and keys. The entrypoint adds
+Aspire's dev certificate CA (`/usr/lib/ssl/aspire`) to the container's CA bundle for those calls.
+
+- **Accounts**: an identity is linked to a nopCommerce customer only through an external authentication record (the
+  token's `sub`), never by email and never to whoever is signed in, so nobody can take over an existing account. The
+  first sign-in creates a registered, active customer. nopCommerce finds the signed-in customer by email, so the new
+  customer gets the token's `email` only when no other customer has it, otherwise `staff-<sub>@staff.invalid`. Locally
+  the realm's `admin` has the same email as the nopCommerce admin, so its customer is `staff-<sub>@staff.invalid`.
+  Names come from the token on the first sign-in only.
+- **No password login for staff**: nopCommerce signs a staff customer in only through the plugin's callback; its
+  other sign-ins (email and password, the link of a password recovery mail, a password change) are refused with a
+  message on the login page, so a password from recovery or set by an admin never bypasses the provider or its roles.
+- **Roles**: the token's `roles` claim decides on every sign-in: `admin` adds nopCommerce's Administrators role, its
+  absence removes it. `editor` (CMS content) gives no admin access: editors are signed in as registered customers,
+  which the admin refuses. Role changes at the provider apply at the next sign-in; to lock someone out at once, also
+  deactivate their customer in nopCommerce (Customers), which refuses the sign-in. A deleted customer is created again on
+  the next sign-in.
+- **Break-glass admin**: the install's admin (`NOP_ADMIN_EMAIL` / `commerce-admin-password`) keeps its password login
+  and is never changed by staff sign-ins.
+- **Sign-out** ends the nopCommerce session only; the Keycloak session stays, so the next staff sign-in in that browser
+  needs no password until it expires.
+- **Installing**: a new install installs the plugin with the others, and installing activates it (Configuration >
+  Authentication > External authentication). On an existing install the entrypoint queues every plugin of the image
+  that `App_Data/plugins.json` does not list yet, and nopCommerce installs queued plugins on start, so restarting the
+  `commerce` resource is enough. An uninstalled plugin is queued again on the next start; deactivate it instead.
+- **Existing Keycloak**: realms import only on first start, so add the client by hand in the admin console
+  (`https://localhost:8080/admin/master/console/#/staff`, Clients > Create client; a `commerce` client left over from
+  Drupal can be edited to match or deleted first): client ID `commerce`, OpenID Connect, Client authentication on,
+  Standard flow only, valid redirect URI `http://localhost:8081/signin-oidc-staff`, valid post logout redirect URI
+  `http://localhost:8081/*`, PKCE method S256 (Advanced), default client scopes `basic`, `profile`, `email`, and a
+  dedicated-scope mapper "User Realm Role" named `roles` (token claim name `roles`, multivalued, added to the ID,
+  access and userinfo tokens). Then copy the secret from its Credentials tab into the parameter
+  (`aspire secret set Parameters:commerce-oidc-secret <secret>`) and restart the AppHost. Alternatively reset the
+  Keycloak volume (this deletes its users, including shop customers).
 
 **Fake payment.** Checkout validates the card like a form would (Luhn, expiry not in the past, 3–4 digit CVC) and then
 decides by number: `4242 4242 4242 4242` (and any other valid number) is approved, `4000 0000 0000 0002` is declined,

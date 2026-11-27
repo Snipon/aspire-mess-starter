@@ -233,8 +233,10 @@ only assigned users can sign in.
 - **web (staff bar)**: staff sign in at `<web url>/auth/staff/login`; editors get the content
   shortcuts, admins also the logs and the system status. There is no shop admin shortcut until
   nopCommerce is deployed; set `IDP_ADMIN_URL` (e.g. the Entra admin center) for a users link.
-- **Commerce (nopCommerce)** is not deployed to Azure yet. Its admin (`/admin`) signs in with
-  nopCommerce's own email and password (no staff SSO), so it has no app registration.
+- **Commerce (nopCommerce)** is not deployed to Azure yet, so it has no app registration. Locally its
+  admin (`/admin`) signs in through the staff realm (plugin `ExternalAuth.Staff`, generic OIDC:
+  `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ISSUER`; app role `admin` → Administrators) or with
+  nopCommerce's own email and password; a deployment would need one more Entra app registration.
 
 **Customers (Entra External ID, optional).** Terraform cannot create the external tenant. Create
 one in the portal, then sign in to it once and set `customer_tenant_id`:

@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Built inside the nopCommerce source tree (see ../Dockerfile), like the bundled plugins in src/Plugins. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <SolutionDir Condition="'$(SolutionDir)' == ''">$(MSBuildProjectDirectory)\..\..\</SolutionDir>
+    <OutputPath>$(SolutionDir)\Presentation\Nop.Web\Plugins\ExternalAuth.Staff</OutputPath>
+    <OutDir>$(OutputPath)</OutDir>
+    <!-- Copies the OpenID Connect handler (not part of Nop.Web) into the plugin; ClearPluginAssemblies below then deletes
+         every library Nop.Web already has. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="plugin.json" />
+    <Content Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Views\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The 8.0 line on purpose: Nop.Web ships Microsoft.IdentityModel 7.7.1 (through Microsoft.Data.SqlClient), and a
+       plugin cannot bring a second version of it. 8.0.28 is the last handler that needs only 7.1.2; 9.0 needs 8.x. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="8.0.28" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(SolutionDir)\Presentation\Nop.Web\Nop.Web.csproj" />
+    <ClearPluginAssemblies Include="$(SolutionDir)\Build\ClearPluginAssemblies.proj" />
+  </ItemGroup>
+
+  <!-- Deletes the libraries Nop.Web already has from the plugin's output (runs after "Build"). -->
+  <Target Name="NopTarget" AfterTargets="Build">
+    <MSBuild Projects="@(ClearPluginAssemblies)" Properties="PluginPath=$(OutDir)" Targets="NopClear" />
+  </Target>
+
+</Project>

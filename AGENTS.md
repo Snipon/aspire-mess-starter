@@ -9,7 +9,7 @@ version of what to run, what not to touch and how changes flow through the stack
 | --- | --- |
 | `apphost.cs` | Aspire AppHost (file-based): sql, meilisearch, seq, keycloak, ollama (native `ollama serve`, chat model), cms, commerce, api, web |
 | `src/Cms` | Headless Umbraco 18. Schema in `uSync/v18`; seeding, webhooks and Delivery API query extensions in `Headless/` |
-| `src/Commerce` | nopCommerce 4.90 image. Schema, settings, seeder, fake card and JSON endpoints in the `Nop.Plugin.Misc.Headless` plugin |
+| `src/Commerce` | nopCommerce 4.90 image. Schema, settings, seeder, fake card and JSON endpoints in the `Nop.Plugin.Misc.Headless` plugin; admin staff sign-in (OIDC) in `Nop.Plugin.ExternalAuth.Staff` |
 | `src/Api` | .NET 10 minimal API. `Contracts/` is the public contract; `Content/`, `Search/` and `Commerce/` hold the ports (`IContentSource`, `ISearchIndex`, `ICommerceSource`, `IProductIndex`) and their adapters; `Chat/` is the site assistant (Ollama `IChatClient`, grounded through the search ports) |
 | `src/Web` | Astro 7 SSR + Tailwind 4 + Starwind UI (no UI framework). Talks only to the API (server-side) |
 | `infra/terraform` | Azure deployment |
@@ -68,6 +68,11 @@ restart. The web runs `npm run dev` and hot-reloads.
 - Endpoint shapes are mirrored by `src/Api/Commerce/NopCommerce/NopCommerceModels.cs`; there is no generated client, so
   update both sides and the fixtures in `tests/Api.Tests/Fixtures/nopcommerce`. Responses are camelCase
   (System.Text.Json web defaults, not nopCommerce's MVC settings).
+- Staff sign-in to the admin is the plugin `src/Commerce/Nop.Plugin.ExternalAuth.Staff` (OIDC_* env, Keycloak client
+  `commerce`). Identities map to customers only through external authentication records (`sub`), never by email;
+  keep it that way. A new plugin needs a `COPY` and `dotnet build` in the Dockerfile; the entrypoint queues plugins
+  that an existing install does not know yet. Plugin packages must not need newer versions of libraries Nop.Web
+  already ships (they are deleted from the plugin output, e.g. Microsoft.IdentityModel 7.7.1).
 - Rebuild the image by restarting the AppHost (`commerce` is a Dockerfile resource).
 
 ## Rules
