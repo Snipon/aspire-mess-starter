@@ -6,7 +6,6 @@
 #:package Aspire.Hosting.Seq@17.0.0
 #:package Aspire.Hosting.Keycloak@17.0.0-preview.1.26567.5
 #:package CommunityToolkit.Aspire.Hosting.Meilisearch@13.6.1
-#:package CommunityToolkit.Aspire.Hosting.Ollama@17.0.0
 #:project ./src/Cms/Cms.csproj
 #:project ./src/Api/Api.csproj
 
@@ -56,13 +55,21 @@ var meilisearch = builder.AddMeilisearch("meilisearch")
     .WithLifetime(ContainerLifetime.Persistent)
     .WithDataVolume("aspire-test-meilisearch-data");
 
-// Local LLM for the website's chat (Ollama). The model (about 2 GB) is pulled into the volume on the first start; the
-// API does not wait for it: until it is there the chat says it is not available, and the rest of the site runs. Docker
-// and Podman on macOS have no GPU passthrough, so it runs on the CPU (WithGPUSupport is left off on purpose).
-var chatModel = builder.AddOllama("ollama")
-    .WithLifetime(ContainerLifetime.Persistent)
-    .WithDataVolume("aspire-test-ollama-data")
-    .AddModel("chat", "llama3.2:3b");
+// Local LLM for the website's chat: Ollama runs natively on the host (`brew install ollama`), not in a container, so it
+// uses the Mac's GPU (Docker and Podman on macOS have no GPU passthrough). The AppHost runs `ollama serve` on a port it
+// picks and `ollama pull` for the model (about 2 GB, kept in ~/.ollama, so later starts skip the download). The API does
+// not wait for either: without Ollama or the model the chat says it is not available, and the rest of the site runs.
+const string ChatModel = "llama3.2:3b";
+var ollama = builder.AddExecutable("ollama", "ollama", ".", "serve")
+    .WithHttpEndpoint(name: "http")
+    .WithHttpHealthCheck("/");
+var ollamaEndpoint = ollama.GetEndpoint("http");
+// The server listens on the endpoint's target port; clients (the pull, the API) go through the endpoint's URL.
+ollama.WithEnvironment("OLLAMA_HOST", ReferenceExpression.Create($"127.0.0.1:{ollamaEndpoint.Property(EndpointProperty.TargetPort)}"));
+builder.AddExecutable("ollama-pull", "ollama", ".", "pull", ChatModel)
+    .WithEnvironment("OLLAMA_HOST", ollamaEndpoint)
+    .WaitFor(ollama);
+var chatModel = builder.AddConnectionString("chat", ReferenceExpression.Create($"Endpoint={ollamaEndpoint};Model={ChatModel}"));
 
 // Log search. Apps get ConnectionStrings__seq and ship their OpenTelemetry logs and traces to Seq in addition to the
 // Aspire dashboard (ServiceDefaults AddSeqEndpoint). The host port (http://localhost:5342) is Seq's ingestion-only
@@ -239,7 +246,7 @@ var web = builder.AddJavaScriptApp("web", "./src/Web", "dev")
     .WithEnvironment("COMMERCE_ADMIN_URL", ReferenceExpression.Create($"{commerce.GetEndpoint("http")}/admin"))
     .WithEnvironment("LOGS_URL", seqProxy.GetEndpoint("http"))
     .WithEnvironment("IDP_ADMIN_URL", $"{KeycloakUrl}/admin/staff/console/")
-    .WithEnvironment("CHAT_ENABLED", "true") // the API has a chat model (ollama above); off where this is unset
+    .WithEnvironment("CHAT_ENABLED", "true") // the API has a chat model (native ollama above); off where this is unset
     .WithEnvironment("ASTRO_TELEMETRY_DISABLED", "1") // Astro CLI usage pings would otherwise show up as fetch spans
     .WithReference(seq)
     .WaitFor(api);

@@ -542,13 +542,15 @@ backoffice opens the saved draft on the website at `/preview/{key}?culture=`, fo
 Every page has a chat button (bottom right) that opens a panel where visitors ask questions about the site. A
 **local** LLM answers, grounded in the site's own content: nothing leaves the machine.
 
-- **Model**: [Ollama](https://ollama.com) runs as the persistent `ollama` container (data volume
-  `aspire-test-ollama-data`) with **`llama3.2:3b`**, the `chat` model resource (`apphost.cs`). Docker and Podman on
-  macOS have no GPU passthrough, so it runs on the CPU: expect a few seconds before the first words and roughly
-  reading speed after that.
-- **First start**: the AppHost pulls the Ollama image (a few GB) and then the model (about 2 GB) into the volume,
-  a few minutes on a fast connection. The API does not wait for it: until the model is there, the status page shows
-  **Chat** as degraded and the panel answers that the assistant is not available; the rest of the site works.
+- **Model**: [Ollama](https://ollama.com) runs natively on the host, not in a container, so on a Mac it uses the GPU
+  (Metal); containers on macOS have no GPU passthrough. Install it once with `brew install ollama` (or the app from
+  ollama.com). The AppHost runs `ollama serve` as the `ollama` resource on a port it picks (so it does not clash with
+  an Ollama app already running on 11434) and passes the API the `chat` connection string for **`llama3.2:3b`**.
+  Expect an answer in a few seconds on Apple silicon.
+- **First start**: the `ollama-pull` resource runs `ollama pull` for the model (about 2 GB, into `~/.ollama`, shared
+  with any other Ollama use on the machine); later starts find it there and finish at once. The API does not wait for
+  it: until the model is there (or without Ollama installed), the status page shows **Chat** as degraded and the
+  panel answers that the assistant is not available; the rest of the site works.
 - **Retrieval**: for the visitor's latest message the API (`src/Api/Chat/ChatAssistant.cs`) strips filler words
   ("do you sell headphones?" → `headphones`) and queries the content search (`ISearchIndex`) and the product index
   (`IProductIndex`) for the top 5 each, through the ports, so it works with any search or commerce adapter. The
@@ -573,11 +575,9 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
   given out with the first answered question; requests without one share their address's 10 per minute. The id is
   only fairness between browsers; the API's concurrency limit above is what bounds the load on the model.
 
-**Change the model**: replace `llama3.2:3b` in `apphost.cs` (`AddModel("chat", "...")`) with any tag from the
-[Ollama library](https://ollama.com/library), for example `qwen2.5:3b`, or `llama3.1:8b` (about 5 GB) for better
-answers if the container has the memory, and restart the AppHost; the new model is pulled on start. Old models stay
-in the volume until removed (`ollama rm <model>` in the `ollama` container). On Linux or Windows with an NVIDIA or
-AMD GPU, `.WithGPUSupport()` on the `ollama` resource speeds it up a lot.
+**Change the model**: set `ChatModel` in `apphost.cs` to any tag from the [Ollama library](https://ollama.com/library),
+for example `qwen2.5:7b` or `llama3.1:8b` (about 5 GB) for better answers, and restart the AppHost; `ollama-pull`
+fetches it on start. Old models stay in `~/.ollama` until removed with `ollama rm <model>`.
 
 ## Adapters: how the API stays CMS/search-engine neutral
 
