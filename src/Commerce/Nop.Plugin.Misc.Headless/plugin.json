@@ -1,0 +1,11 @@
+{
+  "Group": "Misc",
+  "FriendlyName": "Headless commerce",
+  "SystemName": "Misc.Headless",
+  "Version": "1.0.0",
+  "SupportedVersions": [ "4.90" ],
+  "Author": "AspireTest",
+  "DisplayOrder": 1,
+  "FileName": "Nop.Plugin.Misc.Headless.dll",
+  "Description": "JSON endpoints for the headless website's API (/headless/...), the fake card payment method its checkout uses, and the demo catalog."
+}

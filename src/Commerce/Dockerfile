@@ -1,23 +1,33 @@
-# Drupal 11 + Commerce 3 as a headless commerce backend. Only the JSON endpoints of the headless_commerce module are
-# used by the API (see README "Commerce"); the Drupal admin UI at /user/login stays available for editors.
-FROM docker.io/library/drupal:11-php8.4-apache
+# nopCommerce as a headless commerce backend. Only the JSON endpoints of the Misc.Headless plugin are used by the API
+# (see README "Commerce"); the nopCommerce admin at /admin stays available for editors.
+ARG NOP_VERSION=release-4.90.8
 
-# Commerce's price calculations need bcmath.
-RUN docker-php-ext-install -j"$(nproc)" bcmath
+FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+ARG NOP_VERSION
+RUN git clone --depth 1 --branch "$NOP_VERSION" https://github.com/nopSolutions/nopCommerce /nop
+WORKDIR /nop/src
 
-WORKDIR /opt/drupal
-COPY composer.json composer.lock ./
-RUN COMPOSER_ALLOW_SUPERUSER=1 composer install --no-interaction --no-progress --no-dev --optimize-autoloader
+# nopCommerce itself, before the plugin so this layer stays cached while the plugin changes. Of the bundled plugins
+# none is built: the installer installs whatever is in Plugins/, and checkout needs only ours (no shipping, no tax).
+RUN dotnet build Presentation/Nop.Web/Nop.Web.csproj -c Release
 
-COPY settings.php web/sites/default/settings.php
-COPY web/modules/custom web/modules/custom
-# Fails the build on PHP syntax errors in the custom module.
-RUN find web/modules/custom -type f \( -name '*.php' -o -name '*.install' -o -name '*.module' \) -print0 | xargs -0 -n1 php -l > /dev/null
+COPY Nop.Plugin.Misc.Headless Plugins/Nop.Plugin.Misc.Headless
+RUN dotnet build Plugins/Nop.Plugin.Misc.Headless/Nop.Plugin.Misc.Headless.csproj -c Release \
+    && dotnet publish Presentation/Nop.Web/Nop.Web.csproj -c Release --no-build -o /app/published \
+    && mkdir -p /app/published/logs /app/published/bin
+
+FROM mcr.microsoft.com/dotnet/aspnet:9.0
+# curl for the entrypoint's install and seed calls. Images go through SkiaSharp (bundled native library), so nop 4.90
+# needs no libgdiplus.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=build /app/published .
 COPY entrypoint.sh /usr/local/bin/commerce-entrypoint
-RUN chmod +x /usr/local/bin/commerce-entrypoint \
-    && mkdir -p web/sites/default/files \
-    && chown -R www-data:www-data web/sites/default/files
+RUN chmod +x /usr/local/bin/commerce-entrypoint
 
-ENV PATH=/opt/drupal/vendor/bin:$PATH
+ENV ASPNETCORE_URLS=http://+:80
+EXPOSE 80
 ENTRYPOINT ["commerce-entrypoint"]
-CMD ["apache2-foreground"]
