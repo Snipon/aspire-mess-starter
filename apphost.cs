@@ -32,6 +32,7 @@ var commerceAdminPassword = GeneratedSecret("commerce-admin-password", 16);
 var commerceApiKey = GeneratedSecret("commerce-api-key");
 var idpAdminPassword = GeneratedSecret("idp-admin-password", 16);
 var cmsOidcSecret = GeneratedSecret("cms-oidc-secret");
+var commerceOidcSecret = GeneratedSecret("commerce-oidc-secret");
 var seqOidcSecret = GeneratedSecret("seq-oidc-secret");
 var webOidcSecret = GeneratedSecret("web-oidc-secret");
 var webStaffOidcSecret = GeneratedSecret("web-staff-oidc-secret");
@@ -83,9 +84,9 @@ foreach (var check in seq.Resource.Annotations.OfType<HealthCheckAnnotation>().T
     seq.Resource.Annotations.Remove(check);
 
 // Identity provider (local stand-in for Entra ID): realm "staff" signs in admins and editors (Umbraco backoffice,
-// Seq, the web's staff bar), realm "shop" signs in customers (self-registration). Realms, clients and the staff admin
-// user (umbraco-admin-email / idp-admin-password) are imported from infra/keycloak on the first start only; the
-// redirect URIs there assume the fixed host ports below (cms launch profile, web, seq-proxy). Admin
+// nopCommerce admin, Seq, the web's staff bar), realm "shop" signs in customers (self-registration). Realms, clients and
+// the staff admin user (umbraco-admin-email / idp-admin-password) are imported from infra/keycloak on the first start
+// only; the redirect URIs there assume the fixed host ports below (cms launch profile, commerce, web, seq-proxy). Admin
 // console: https://localhost:8080 (user admin, password keycloak-password).
 const string KeycloakUrl = "https://localhost:8080"; // the integration serves HTTPS (dev certificate) on the host port
 const string KeycloakInternalUrl = "https://keycloak.dev.internal:8443"; // container-to-container, trusted dev certificate
@@ -106,6 +107,7 @@ var keycloak = builder.AddKeycloak("keycloak", port: 8080)
     .WithEnvironment("STAFF_ADMIN_EMAIL", adminEmail)
     .WithEnvironment("STAFF_ADMIN_PASSWORD", idpAdminPassword)
     .WithEnvironment("CMS_OIDC_SECRET", cmsOidcSecret)
+    .WithEnvironment("COMMERCE_OIDC_SECRET", commerceOidcSecret)
     .WithEnvironment("SEQ_OIDC_SECRET", seqOidcSecret)
     .WithEnvironment("WEB_OIDC_SECRET", webOidcSecret)
     .WithEnvironment("WEB_STAFF_OIDC_SECRET", webStaffOidcSecret);
@@ -194,7 +196,10 @@ var api = builder.AddProject<Projects.Api>("api")
 // nopCommerce (src/Commerce): catalog, carts, orders and the fake card payment, behind the API (plugin
 // Misc.Headless). The image installs nopCommerce into the empty "nopcommerce" database on the sql container on first
 // start and seeds 2000 demo products (DEMO_CONTENT); admin UI at /admin with nopCommerce's own email/password login
-// (NOP_ADMIN_EMAIL / commerce-admin-password). App_Data (settings, plugin state) and product images are volumes.
+// (NOP_ADMIN_EMAIL / commerce-admin-password, the break-glass admin) and "Sign in with staff account" through the staff
+// realm (plugin ExternalAuth.Staff, client "commerce"; role "admin" makes an Administrator). The browser signs in at
+// https://localhost:8080; the container fetches discovery, keys and tokens over the container network (see seq-proxy).
+// No WaitFor(keycloak): only sign-in needs it. App_Data (settings, plugin state) and product images are volumes.
 var commerce = builder.AddDockerfile("commerce", "./src/Commerce")
     .WithReference(commerceDb) // ConnectionStrings__commercedb
     .WaitFor(commerceDb)
@@ -204,7 +209,11 @@ var commerce = builder.AddDockerfile("commerce", "./src/Commerce")
     .WithEnvironment("NOP_ADMIN_PASSWORD", commerceAdminPassword)
     .WithEnvironment("COMMERCE_API_KEY", commerceApiKey)
     .WithEnvironment("DEMO_CONTENT", demoContent)
-    .WithHttpEndpoint(port: 8081, targetPort: 80)
+    .WithEnvironment("OIDC_CLIENT_ID", "commerce")
+    .WithEnvironment("OIDC_CLIENT_SECRET", commerceOidcSecret)
+    .WithEnvironment("OIDC_ISSUER", StaffIssuer)
+    .WithEnvironment("OIDC_METADATA_ADDRESS", $"{KeycloakInternalUrl}/realms/staff/.well-known/openid-configuration")
+    .WithHttpEndpoint(port: 8081, targetPort: 80) // fixed: the IdP redirect URI (infra/keycloak) names it
     .WithHttpHealthCheck("/headless/health")
     .WithExternalHttpEndpoints();
 

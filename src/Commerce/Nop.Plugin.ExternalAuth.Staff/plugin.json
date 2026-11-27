@@ -1,0 +1,11 @@
+{
+  "Group": "ExternalAuth methods",
+  "FriendlyName": "Staff sign-in",
+  "SystemName": "ExternalAuth.Staff",
+  "Version": "1.0.0",
+  "SupportedVersions": [ "4.90" ],
+  "Author": "AspireTest",
+  "DisplayOrder": 1,
+  "FileName": "Nop.Plugin.ExternalAuth.Staff.dll",
+  "Description": "Staff sign in to the admin through the identity provider's staff realm (OpenID Connect, OIDC_* environment variables); the \"admin\" role grants the Administrators role."
+}

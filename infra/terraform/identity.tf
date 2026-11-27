@@ -6,7 +6,7 @@
 #
 # Staff: Microsoft Entra ID, the tenant Terraform runs in. One app registration per client (cms backoffice, Seq proxy,
 # the website's staff bar) with the app roles admin and editor; only assigned users may sign in. nopCommerce is not
-# deployed to Azure yet and its admin uses its own login, so it has no app registration (see docs/deployment.md).
+# deployed to Azure yet, so its admin's staff sign-in (OIDC_*) has no app registration (see docs/deployment.md).
 #
 # Customers: Microsoft Entra External ID (CIAM), a separate tenant that Terraform cannot create. Off unless
 # customer_tenant_id is set: then the web runs without customer sign-in and the API treats everyone as a guest.

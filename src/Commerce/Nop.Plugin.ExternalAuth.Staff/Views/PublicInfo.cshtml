@@ -1,0 +1,7 @@
+@{
+    Layout = "";
+    var returnUrl = Context.Request.Query["ReturnUrl"].ToString();
+}
+<div class="buttons">
+    <a class="button-1" href="@Url.RouteUrl(StaffAuthenticationDefaults.LoginRoute, new { returnUrl })">Sign in with staff account</a>
+</div>

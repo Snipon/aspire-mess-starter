@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Runs on every container start, idempotently: installs nopCommerce into an empty database through its install form
-# (the only way it installs), then runs nopCommerce, which installs or updates the Misc.Headless plugin on startup, and
-# seeds the demo catalog when DEMO_CONTENT=true.
+# (the only way it installs), then runs nopCommerce, which installs or updates the plugins (Misc.Headless,
+# ExternalAuth.Staff) on startup, and seeds the demo catalog when DEMO_CONTENT=true.
 #
 # Environment: ConnectionStrings__commercedb (SQL Server, database created by Aspire), NOP_ADMIN_EMAIL,
-# NOP_ADMIN_PASSWORD, COMMERCE_API_KEY, DEMO_CONTENT. The install writes the connection string to
+# NOP_ADMIN_PASSWORD, COMMERCE_API_KEY, DEMO_CONTENT, and for staff sign-in (optional) OIDC_CLIENT_ID,
+# OIDC_CLIENT_SECRET, OIDC_ISSUER, OIDC_METADATA_ADDRESS. The install writes the connection string to
 # App_Data/appsettings.json, which lives in the App_Data volume: after the first start nopCommerce reads it from there,
 # not from ConnectionStrings__commercedb. Product images are written to the wwwroot/images volume.
 set -euo pipefail
@@ -49,6 +50,33 @@ wait_for() {
   done
   echo "Timed out waiting for $1" >&2
   return 1
+}
+
+# .NET trusts the system CA bundle. Aspire mounts the CA of its dev certificate (TLS of the local identity provider,
+# which the staff sign-in calls for its keys and tokens) under /usr/lib/ssl/aspire and points SSL_CERT_DIR there; add
+# it to the bundle as well. Elsewhere there is none.
+aspire_cas=(/usr/lib/ssl/aspire/certs/*.pem)
+if [[ -f ${aspire_cas[0]} ]]; then
+  for pem in "${aspire_cas[@]}"; do cp "$pem" "/usr/local/share/ca-certificates/aspire-$(basename "$pem" .pem).crt"; done
+  update-ca-certificates >/dev/null
+fi
+
+# nopCommerce loads and installs only the plugins listed in App_Data/plugins.json: the install lists every plugin in the
+# image, but one added to the image later stays unknown to an existing install. Queue the image's plugins that are
+# neither installed nor queued; nopCommerce installs queued plugins on startup. (A plugin uninstalled in the admin is
+# queued again on the next start.) The file is written by .NET with a byte order mark, which jq rejects.
+queue_plugins() {
+  local plugins=App_Data/plugins.json image missing
+  [[ -f $plugins ]] || return 0
+  image=$(jq -c '[.SystemName]' Plugins/*/plugin.json | jq -sc add)
+  missing=$(sed '1s/^\xEF\xBB\xBF//' "$plugins" | jq -c --argjson image "$image" \
+    '$image - [.InstalledPlugins[]?.SystemName, .PluginNamesToInstall[]?.Item1]')
+  [[ $missing != '[]' ]] || return 0
+  # PluginNamesToInstall holds (SystemName, CustomerGuid) tuples, which Newtonsoft.Json writes as Item1/Item2.
+  sed '1s/^\xEF\xBB\xBF//' "$plugins" | jq --argjson missing "$missing" \
+    '.PluginNamesToInstall = (.PluginNamesToInstall // []) + [$missing[] | {Item1: ., Item2: null}]' >"$plugins.tmp"
+  mv "$plugins.tmp" "$plugins"
+  echo "Queued plugins for install: $(jq -r 'join(", ")' <<<"$missing")"
 }
 
 if [[ ! -f $marker ]] && has_connection_string; then
@@ -117,6 +145,8 @@ if [[ ! -f $marker ]]; then
   stop_installer TERM
   echo "nopCommerce installed"
 fi
+
+queue_plugins
 
 dotnet Nop.Web.dll &
 nop=$!

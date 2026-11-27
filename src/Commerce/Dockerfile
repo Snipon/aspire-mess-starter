@@ -1,5 +1,6 @@
 # nopCommerce as a headless commerce backend. Only the JSON endpoints of the Misc.Headless plugin are used by the API
-# (see README "Commerce"); the nopCommerce admin at /admin stays available for editors.
+# (see README "Commerce"); the nopCommerce admin at /admin stays available for staff, who sign in there with their
+# password or, through the ExternalAuth.Staff plugin, at the identity provider.
 ARG NOP_VERSION=release-4.90.8
 
 FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
@@ -12,15 +13,18 @@ WORKDIR /nop/src
 RUN dotnet build Presentation/Nop.Web/Nop.Web.csproj -c Release
 
 COPY Nop.Plugin.Misc.Headless Plugins/Nop.Plugin.Misc.Headless
+COPY Nop.Plugin.ExternalAuth.Staff Plugins/Nop.Plugin.ExternalAuth.Staff
 RUN dotnet build Plugins/Nop.Plugin.Misc.Headless/Nop.Plugin.Misc.Headless.csproj -c Release \
+    && dotnet build Plugins/Nop.Plugin.ExternalAuth.Staff/Nop.Plugin.ExternalAuth.Staff.csproj -c Release \
     && dotnet publish Presentation/Nop.Web/Nop.Web.csproj -c Release --no-build -o /app/published \
     && mkdir -p /app/published/logs /app/published/bin
 
 FROM mcr.microsoft.com/dotnet/aspnet:9.0
-# curl for the entrypoint's install and seed calls. Images go through SkiaSharp (bundled native library), so nop 4.90
-# needs no libgdiplus.
+# curl for the entrypoint's install and seed calls, jq for its plugin queue (App_Data/plugins.json), ca-certificates
+# for the identity provider's dev certificate. Images go through SkiaSharp (bundled native library), so nop 4.90 needs
+# no libgdiplus.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl jq \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
