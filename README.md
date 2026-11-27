@@ -424,6 +424,12 @@ secret parameter `cms-oidc-secret`). Code flow with PKCE, callback `/umbraco-sig
   realm file therefore reaches an existing install only by hand: apply the change in the admin console, or copy the
   file in (`podman cp infra/keycloak/<realm>-realm.json <keycloak container>:/opt/keycloak/data/import/`), delete the
   realm in the admin console and restart the container. Deleting a realm deletes its users (shop customers).
+- **HSTS**: Keycloak's default `Strict-Transport-Security` header (one year, `includeSubDomains`) would make the browser
+  rewrite every `http://localhost:<port>` app (shop, website, Seq) to `https` after one visit to Keycloak, so they stop
+  loading. The realm files set it to `max-age=0`, which also clears such a rule. Existing installs and the `master`
+  realm (admin console) need it by hand: Realm settings → Security defenses → Headers → HTTP Strict Transport Security
+  `max-age=0`, for `master`, `staff` and `shop`. A browser that already stored the rule: delete `localhost` at
+  `chrome://net-internals/#hsts` (Chrome, Edge), or forget the site (Safari, Firefox).
 
 ## Commerce (nopCommerce)
 
