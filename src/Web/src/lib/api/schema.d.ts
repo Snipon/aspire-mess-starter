@@ -44,6 +44,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the site assistant
+         * @description Answers the last (`user`) message of the conversation with the local chat model, from the site's pages and products matching it (content search and product index); answers link them by site path. At most 20 messages of up to 2000 characters each. Streams `text/event-stream`: `message` events carry pieces of the Markdown answer, and an `error` event (with a message for the visitor) ends an answer that broke off. 503 when no chat model is configured, 429 when too many answers are being generated. Never cached.
+         */
+        post: operations["Chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/status": {
         parameters: {
             query?: never;
@@ -512,6 +532,18 @@ export interface components {
             /** Format: int32 */
             stock: number;
         };
+        ChatDelta: {
+            text: string;
+        };
+        ChatRequest: {
+            messages: components["schemas"]["ChatTurn"][];
+        };
+        ChatTurn: {
+            role: components["schemas"]["ChatTurnRole"];
+            content: string;
+        };
+        /** @enum {unknown} */
+        ChatTurnRole: "user" | "assistant";
         CheckoutRequest: {
             email: string;
             name: components["schemas"]["CustomerName"];
@@ -790,6 +822,12 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        SseItemOfChatDelta: {
+            data?: components["schemas"]["ChatDelta"];
+            eventType?: null | string;
+            eventId?: null | string;
+            reconnectionInterval?: null | string;
+        };
         StatusReport: {
             status: components["schemas"]["HealthState"];
             /** Format: date-time */
@@ -894,6 +932,57 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    Chat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["SseItemOfChatDelta"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

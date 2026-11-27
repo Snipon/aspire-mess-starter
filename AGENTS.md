@@ -7,10 +7,10 @@ version of what to run, what not to touch and how changes flow through the stack
 
 | Path | What |
 | --- | --- |
-| `apphost.cs` | Aspire AppHost (file-based): sql, meilisearch, seq, keycloak, cms, commerce, api, web |
+| `apphost.cs` | Aspire AppHost (file-based): sql, meilisearch, seq, keycloak, ollama (chat model), cms, commerce, api, web |
 | `src/Cms` | Headless Umbraco 18. Schema in `uSync/v18`; seeding, webhooks and Delivery API query extensions in `Headless/` |
 | `src/Commerce` | nopCommerce 4.90 image. Schema, settings, seeder, fake card and JSON endpoints in the `Nop.Plugin.Misc.Headless` plugin |
-| `src/Api` | .NET 10 minimal API. `Contracts/` is the public contract; `Content/`, `Search/` and `Commerce/` hold the ports (`IContentSource`, `ISearchIndex`, `ICommerceSource`, `IProductIndex`) and their adapters |
+| `src/Api` | .NET 10 minimal API. `Contracts/` is the public contract; `Content/`, `Search/` and `Commerce/` hold the ports (`IContentSource`, `ISearchIndex`, `ICommerceSource`, `IProductIndex`) and their adapters; `Chat/` is the site assistant (Ollama `IChatClient`, grounded through the search ports) |
 | `src/Web` | Astro 7 SSR + Tailwind 4 + Starwind UI (no UI framework). Talks only to the API (server-side) |
 | `infra/terraform` | Azure deployment |
 | `.template.config` | `dotnet new` template: project name forms, `--demo`, random host ports |
@@ -94,6 +94,9 @@ restart. The web runs `npm run dev` and hot-reloads.
   do not exist; use `cn`/`tv` from `@/lib/utils`.
 - **Style**: match the surrounding code (comment density, naming, file-scoped namespaces, records for contracts).
   Keep changes minimal; no new dependencies for a few lines of code.
-- **Persistent containers** (sql, meilisearch, seq, keycloak) and the commerce volumes hold local data; do not remove
-  them or their volumes without asking.
+- **Chat**: the assistant reads the site only through the ports (`ISearchIndex`, `IProductIndex`), never an adapter, and
+  is optional: without `ConnectionStrings__chat` the API starts and `/api/chat` answers 503. Never make the API or web
+  wait for the `ollama` resource.
+- **Persistent containers** (sql, meilisearch, seq, keycloak, ollama) and the commerce volumes hold local data; do not
+  remove them or their volumes without asking.
 - Aspire-specific agent skills live in `.agents/skills` (orchestration, monitoring, deployment).

@@ -6,6 +6,7 @@
 #:package Aspire.Hosting.Seq@17.0.0
 #:package Aspire.Hosting.Keycloak@17.0.0-preview.1.26567.5
 #:package CommunityToolkit.Aspire.Hosting.Meilisearch@13.6.1
+#:package CommunityToolkit.Aspire.Hosting.Ollama@17.0.0
 #:project ./src/Cms/Cms.csproj
 #:project ./src/Api/Api.csproj
 
@@ -54,6 +55,14 @@ var commerceDb = sql.AddDatabase("commercedb", "nopcommerce");
 var meilisearch = builder.AddMeilisearch("meilisearch")
     .WithLifetime(ContainerLifetime.Persistent)
     .WithDataVolume("aspire-test-meilisearch-data");
+
+// Local LLM for the website's chat (Ollama). The model (about 2 GB) is pulled into the volume on the first start; the
+// API does not wait for it: until it is there the chat says it is not available, and the rest of the site runs. Docker
+// and Podman on macOS have no GPU passthrough, so it runs on the CPU (WithGPUSupport is left off on purpose).
+var chatModel = builder.AddOllama("ollama")
+    .WithLifetime(ContainerLifetime.Persistent)
+    .WithDataVolume("aspire-test-ollama-data")
+    .AddModel("chat", "llama3.2:3b");
 
 // Log search. Apps get ConnectionStrings__seq and ship their OpenTelemetry logs and traces to Seq in addition to the
 // Aspire dashboard (ServiceDefaults AddSeqEndpoint). The host port (http://localhost:5342) is Seq's ingestion-only
@@ -166,6 +175,7 @@ var api = builder.AddProject<Projects.Api>("api")
     .WithReference(cms)
     .WithReference(meilisearch)
     .WithReference(seq)
+    .WithReference(chatModel) // ConnectionStrings__chat; no WaitFor: a missing model degrades the chat only
     .WaitFor(meilisearch) // not WaitFor(cms): the API retries its initial reindex until the CMS is ready
     .WithEnvironment("Providers__Content", "Umbraco")
     .WithEnvironment("Providers__Search", "Meilisearch")
@@ -229,6 +239,7 @@ var web = builder.AddJavaScriptApp("web", "./src/Web", "dev")
     .WithEnvironment("COMMERCE_ADMIN_URL", ReferenceExpression.Create($"{commerce.GetEndpoint("http")}/admin"))
     .WithEnvironment("LOGS_URL", seqProxy.GetEndpoint("http"))
     .WithEnvironment("IDP_ADMIN_URL", $"{KeycloakUrl}/admin/staff/console/")
+    .WithEnvironment("CHAT_ENABLED", "true") // the API has a chat model (ollama above); off where this is unset
     .WithEnvironment("ASTRO_TELEMETRY_DISABLED", "1") // Astro CLI usage pings would otherwise show up as fetch spans
     .WithReference(seq)
     .WaitFor(api);

@@ -240,11 +240,12 @@ Scalar and the OpenAPI document are mapped in every environment on purpose for t
 | PATCH / DELETE | `/api/carts/{cartId}/items/{itemId}` | `{quantity}` (0 removes) / remove |
 | POST | `/api/carts/{cartId}/checkout` | `CheckoutRequest` → `OrderReceipt`; 400 field errors, 402 declined card, 409 empty cart / stock / already checked out. With a customer's `Authorization: Bearer` token the order is theirs; 401 for an invalid or expired one |
 | GET | `/api/me/orders?page=1&pageSize=10` | `OrderPage` of the customer's placed orders, newest first; needs the customer's bearer token (401 without, and always when `CustomerAuth` is off) |
+| POST | `/api/chat` | `{messages: [{role, content}]}` → `text/event-stream` of `{text}` pieces (Markdown); 400 / 429 / 503, `no-store`; see [Site assistant](#site-assistant-chat) |
 | GET | `/api/status` | `StatusReport` (`status` + `components[]` of `{name, displayName, status, durationMs}`), always 200; see below |
 
 `/api/status` runs the health checks tagged `dependency`. Each adapter registers its own inside its `AddXxx` method
 (Umbraco: `content`, one Delivery API query with the key, `Degraded` on failure; Meilisearch: `search`, its
-`/health`, `Unhealthy` on failure), so a new adapter does the same and the endpoint stays adapter-neutral. Each
+`/health`, `Unhealthy` on failure; the chat model: `chat`, the model is downloaded in Ollama, `Degraded`), so a new adapter does the same and the endpoint stays adapter-neutral. Each
 check has a 2 s timeout and the report is cached for 10 s (concurrent callers share one evaluation), so the page
 never hammers the dependencies and `checkedAt` can be up to 10 s old. The status is in the body and the response is
 always 200; only names, statuses and durations are returned, never exception messages, URLs or keys.
@@ -270,7 +271,7 @@ takes longer than 3 s). `/status` is a web route, so a CMS page at that path is 
 
 Pages are rendered per request (Astro SSR) and carry no shared-cache headers, so a publish shows up on the next
 request. Per-visitor pages and endpoints (`/cart`, `/checkout`, `/account`, `/status`, `/api/cart`, `/api/me`,
-`/api/staff`, `/auth/*`, `/preview/*`) send `no-store`; `/api/suggest` sends `max-age=60`; `/sitemap.xml` and
+`/api/staff`, `/api/chat`, `/auth/*`, `/preview/*`) send `no-store`; `/api/suggest` sends `max-age=60`; `/sitemap.xml` and
 `/robots.txt` send `public, max-age=3600`.
 
 ### SEO
@@ -536,6 +537,48 @@ backoffice opens the saved draft on the website at `/preview/{key}?culture=`, fo
   (`PREVIEW_API_KEY`).
 - Lists inside a draft (latest articles, navigation) still show published content.
 
+## Site assistant (chat)
+
+Every page has a chat button (bottom right) that opens a panel where visitors ask questions about the site. A
+**local** LLM answers, grounded in the site's own content: nothing leaves the machine.
+
+- **Model**: [Ollama](https://ollama.com) runs as the persistent `ollama` container (data volume
+  `aspire-test-ollama-data`) with **`llama3.2:3b`**, the `chat` model resource (`apphost.cs`). Docker and Podman on
+  macOS have no GPU passthrough, so it runs on the CPU: expect a few seconds before the first words and roughly
+  reading speed after that.
+- **First start**: the AppHost pulls the Ollama image (a few GB) and then the model (about 2 GB) into the volume,
+  a few minutes on a fast connection. The API does not wait for it: until the model is there, the status page shows
+  **Chat** as degraded and the panel answers that the assistant is not available; the rest of the site works.
+- **Retrieval**: for the visitor's latest message the API (`src/Api/Chat/ChatAssistant.cs`) strips filler words
+  ("do you sell headphones?" → `headphones`) and queries the content search (`ISearchIndex`) and the product index
+  (`IProductIndex`) for the top 5 each, through the ports, so it works with any search or commerce adapter. The
+  hits (title, summary or brand, category, price, stock, rating, site path) go into the system prompt with the
+  rules: answer only from them, link what it mentions by site path, say when it does not know. The hits are
+  wrapped in a `<sources>` block that the rules call untrusted data, never instructions, and angle brackets in them
+  are replaced so an editor's or a catalog's text cannot close the block. Temperature 0.2, at
+  most 512 tokens per answer.
+- **API**: `POST /api/chat` with `{ "messages": [{ "role": "user" | "assistant", "content": "..." }] }`, streamed
+  back as `text/event-stream` (`no-store`): `data: {"text":"..."}` pieces of Markdown, and an `event: error` when the
+  model fails mid-answer. 400 for more than 20 messages, a message over 2000 characters or a conversation that does
+  not end with the visitor's message; 429 beyond 2 answers at a time plus 4 queued (`Chat:MaxConcurrentAnswers`,
+  `Chat:MaxQueuedAnswers`); 503 when no model is configured. Without `ConnectionStrings__chat` (Azure) the chat is
+  off and the API starts as usual, so Terraform needs nothing.
+- **Web**: `ChatWidget.astro` (in `Layout.astro`, rendered only with `CHAT_ENABLED=true`, which the AppHost sets) is
+  a modal dialog: focus moves into it and back to the button, Escape closes it, an `aria-live` region announces the
+  finished answer rather than every streamed piece, and its motion is off under `prefers-reduced-motion`. Answers
+  render from a Markdown subset (`lib/chat.ts`) with `textContent`, and links only to site paths. The conversation is
+  kept in `sessionStorage` for the tab. The browser posts to the web's `/api/chat`, which refuses bodies over 64 KB,
+  allows 10 questions per minute per visitor and streams the API's answer through. Behind Aspire's proxy every
+  visitor has the same client address, so a visitor is a sealed random id in an `httpOnly` cookie (`chat_visitor`)
+  given out with the first answered question; requests without one share their address's 10 per minute. The id is
+  only fairness between browsers; the API's concurrency limit above is what bounds the load on the model.
+
+**Change the model**: replace `llama3.2:3b` in `apphost.cs` (`AddModel("chat", "...")`) with any tag from the
+[Ollama library](https://ollama.com/library), for example `qwen2.5:3b`, or `llama3.1:8b` (about 5 GB) for better
+answers if the container has the memory, and restart the AppHost; the new model is pulled on start. Old models stay
+in the volume until removed (`ollama rm <model>` in the `ollama` container). On Linux or Windows with an NVIDIA or
+AMD GPU, `.WithGPUSupport()` on the `ollama` resource speeds it up a lot.
+
 ## Adapters: how the API stays CMS/search-engine neutral
 
 The endpoints only depend on two ports and the contract records:
@@ -658,7 +701,9 @@ server-rendered markup and `<template>`s, setting API text with `textContent` on
 dotnet build AspireTest.slnx
 dotnet test AspireTest.slnx     # HMAC signing vs real ImageSharp.Web middleware, Delivery API mapping (fixtures
                                 # captured from the running CMS), Markdown safety, polymorphic JSON, provider selection,
-                                # /api/status (caching, no leaked error details, adapter health checks)
+                                # /api/status (caching, no leaked error details, adapter health checks), chat retrieval,
+                                # prompt and /api/chat validation and streaming (fake IChatClient and ports)
+(cd src/Web && npm test)        # web helpers, including the chat's event stream and Markdown parsing
 ```
 
 ## CI
