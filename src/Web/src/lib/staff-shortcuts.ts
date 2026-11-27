@@ -46,8 +46,8 @@ export function shortcutsFor(roles: readonly StaffRole[], page: PageContext, off
     add('Content', offices.cms);
   }
   if (isAdmin) {
-    if (page.sku && SKU.test(page.sku)) add('Edit product', offices.commerce, `/admin/commerce/products/sku/${page.sku}`);
-    add('Shop admin', offices.commerce, '/admin/commerce');
+    if (page.sku && SKU.test(page.sku)) add('Edit product', offices.commerce, `/headless/product-by-sku/${page.sku}`);
+    add('Shop admin', offices.commerce);
     add('Logs', offices.logs);
     add('Users', offices.identity);
     shortcuts.push({ label: 'System status', href: '/status' });

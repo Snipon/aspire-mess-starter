@@ -6,8 +6,8 @@
     "description": "The Juniper Nomad 14 is the laptop we reach for when a setup has to just work. Pair it with the rest of your setup for a desk that feels like one system.\n\n## Highlights\n\n- **Processor:** Snapdragon X Elite\n- **Memory:** 64 GB\n- **Storage:** 4096 GB\n- **Display size:** 14 in\n",
     "category": "Laptops",
     "brand": "Juniper",
-    "image": { "url": "/sites/default/files/products/laptops-3.jpg", "width": 800, "height": 600, "alt": "Juniper Nomad 14" },
-    "price": { "amount": "1487.990000", "currency": "USD" },
+    "image": { "url": "/images/thumbs/0000012_laptops-3.jpeg", "width": 800, "height": 600, "alt": "Juniper Nomad 14" },
+    "price": { "amount": "1487.99", "currency": "USD" },
     "stock": 53,
     "specs": [
         { "label": "Processor", "value": "Snapdragon X Elite", "unit": null },

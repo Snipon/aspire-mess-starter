@@ -2,7 +2,6 @@
 #:property AspireUseCliBundle=true
 #:property UserSecretsId=aspire-test-apphost
 #:package Aspire.Hosting.SqlServer@17.0.0
-#:package Aspire.Hosting.PostgreSQL@17.0.0
 #:package Aspire.Hosting.JavaScript@17.0.0
 #:package Aspire.Hosting.Seq@17.0.0
 #:package Aspire.Hosting.Keycloak@17.0.0-preview.1.26567.5
@@ -30,10 +29,8 @@ var webhookSecret = GeneratedSecret("webhook-secret");
 var reindexSecret = GeneratedSecret("reindex-secret");
 var commerceAdminPassword = GeneratedSecret("commerce-admin-password", 16);
 var commerceApiKey = GeneratedSecret("commerce-api-key");
-var commerceHashSalt = GeneratedSecret("commerce-hash-salt", 64);
 var idpAdminPassword = GeneratedSecret("idp-admin-password", 16);
 var cmsOidcSecret = GeneratedSecret("cms-oidc-secret");
-var commerceOidcSecret = GeneratedSecret("commerce-oidc-secret");
 var seqOidcSecret = GeneratedSecret("seq-oidc-secret");
 var webOidcSecret = GeneratedSecret("web-oidc-secret");
 var webStaffOidcSecret = GeneratedSecret("web-staff-oidc-secret");
@@ -41,7 +38,7 @@ var seqProxyCookieSecret = GeneratedSecret("seq-proxy-cookie-secret"); // oauth2
 var webSessionSecret = GeneratedSecret("web-session-secret");
 var previewApiKey = GeneratedSecret("preview-api-key"); // the web's key for draft content (staff preview)
 
-// Demo articles, blog posts, images and 2000 products, seeded on first start (CMS ContentSeeder, Drupal entrypoint).
+// Demo articles, blog posts, images and 2000 products, seeded on first start (CMS ContentSeeder, nopCommerce plugin).
 // `dotnet new` sets this from --demo; core code works with an empty CMS and catalog.
 const bool DemoContent = true;
 var demoContent = DemoContent ? "true" : "false";
@@ -52,6 +49,7 @@ var sql = builder.AddSqlServer("sql")
     .WithLifetime(ContainerLifetime.Persistent)
     .WithDataVolume("aspire-test-sql-data");
 var db = sql.AddDatabase("umbraco");
+var commerceDb = sql.AddDatabase("commercedb", "nopcommerce");
 
 var meilisearch = builder.AddMeilisearch("meilisearch")
     .WithLifetime(ContainerLifetime.Persistent)
@@ -76,9 +74,9 @@ foreach (var check in seq.Resource.Annotations.OfType<HealthCheckAnnotation>().T
     seq.Resource.Annotations.Remove(check);
 
 // Identity provider (local stand-in for Entra ID): realm "staff" signs in admins and editors (Umbraco backoffice,
-// Drupal admin, Seq), realm "shop" signs in customers (self-registration). Realms, clients and the staff admin user
-// (umbraco-admin-email / idp-admin-password) are imported from infra/keycloak on the first start only; the redirect
-// URIs there assume the fixed host ports below (cms launch profile, commerce, web, seq-proxy). Admin
+// Seq, the web's staff bar), realm "shop" signs in customers (self-registration). Realms, clients and the staff admin
+// user (umbraco-admin-email / idp-admin-password) are imported from infra/keycloak on the first start only; the
+// redirect URIs there assume the fixed host ports below (cms launch profile, web, seq-proxy). Admin
 // console: https://localhost:8080 (user admin, password keycloak-password).
 const string KeycloakUrl = "https://localhost:8080"; // the integration serves HTTPS (dev certificate) on the host port
 const string KeycloakInternalUrl = "https://keycloak.dev.internal:8443"; // container-to-container, trusted dev certificate
@@ -99,7 +97,6 @@ var keycloak = builder.AddKeycloak("keycloak", port: 8080)
     .WithEnvironment("STAFF_ADMIN_EMAIL", adminEmail)
     .WithEnvironment("STAFF_ADMIN_PASSWORD", idpAdminPassword)
     .WithEnvironment("CMS_OIDC_SECRET", cmsOidcSecret)
-    .WithEnvironment("COMMERCE_OIDC_SECRET", commerceOidcSecret)
     .WithEnvironment("SEQ_OIDC_SECRET", seqOidcSecret)
     .WithEnvironment("WEB_OIDC_SECRET", webOidcSecret)
     .WithEnvironment("WEB_STAFF_OIDC_SECRET", webStaffOidcSecret);
@@ -140,12 +137,6 @@ var seqProxy = builder.AddContainer("seq-proxy", "quay.io/oauth2-proxy/oauth2-pr
     .WithHttpHealthCheck("/health")
     .WithExternalHttpEndpoints()
     .WaitFor(seq);
-
-// Commerce database (Drupal on PostgreSQL), persistent like the CMS database.
-var commerceDb = builder.AddPostgres("commerce-postgres")
-    .WithLifetime(ContainerLifetime.Persistent)
-    .WithDataVolume("aspire-test-commerce-postgres-data")
-    .AddDatabase("commercedb", "commerce");
 
 // Headless Umbraco CMS.
 var cms = builder.AddProject<Projects.Cms>("cms")
@@ -190,33 +181,27 @@ var api = builder.AddProject<Projects.Api>("api")
     .WithHttpHealthCheck("/health")
     .WithExternalHttpEndpoints();
 
-// Drupal Commerce (src/Commerce): catalog, carts, orders and the fake card payment, behind the API. The image installs
-// Drupal into the empty database on first start and seeds 2000 demo products (DEMO_CONTENT); admin UI at /user/login,
-// signed in through the staff realm (OIDC_*; without OIDC_CLIENT_ID the password form stays). The browser is sent to
-// the authorization and logout endpoints on localhost; Drupal calls the token endpoint from inside its container.
+// nopCommerce (src/Commerce): catalog, carts, orders and the fake card payment, behind the API (plugin
+// Misc.Headless). The image installs nopCommerce into the empty "nopcommerce" database on the sql container on first
+// start and seeds 2000 demo products (DEMO_CONTENT); admin UI at /admin with nopCommerce's own email/password login
+// (NOP_ADMIN_EMAIL / commerce-admin-password). App_Data (settings, plugin state) and product images are volumes.
 var commerce = builder.AddDockerfile("commerce", "./src/Commerce")
-    .WithReference(commerceDb) // COMMERCEDB_HOST/_PORT/_USERNAME/_PASSWORD/_DATABASENAME, read by settings.php
+    .WithReference(commerceDb) // ConnectionStrings__commercedb
     .WaitFor(commerceDb)
-    .WithVolume("commerce-files", "/opt/drupal/web/sites/default/files")
-    .WithEnvironment("DRUPAL_HASH_SALT", commerceHashSalt)
-    .WithEnvironment("DRUPAL_ADMIN_EMAIL", adminEmail)
-    .WithEnvironment("DRUPAL_ADMIN_PASSWORD", commerceAdminPassword)
+    .WithVolume("aspire-test-commerce-data", "/app/App_Data")
+    .WithVolume("aspire-test-commerce-images", "/app/wwwroot/images")
+    .WithEnvironment("NOP_ADMIN_EMAIL", adminEmail)
+    .WithEnvironment("NOP_ADMIN_PASSWORD", commerceAdminPassword)
     .WithEnvironment("COMMERCE_API_KEY", commerceApiKey)
     .WithEnvironment("DEMO_CONTENT", demoContent)
-    .WithEnvironment("OIDC_CLIENT_ID", "commerce")
-    .WithEnvironment("OIDC_CLIENT_SECRET", commerceOidcSecret)
-    .WithEnvironment("OIDC_ISSUER", StaffIssuer) // the ID token's iss, checked on sign-in
-    .WithEnvironment("OIDC_AUTHORIZATION_ENDPOINT", $"{KeycloakUrl}{StaffOidcPath}/auth")
-    .WithEnvironment("OIDC_TOKEN_ENDPOINT", $"{KeycloakInternalUrl}{StaffOidcPath}/token")
-    .WithEnvironment("OIDC_END_SESSION_ENDPOINT", $"{KeycloakUrl}{StaffOidcPath}/logout")
-    .WithHttpEndpoint(port: 8081, targetPort: 80) // fixed: the IdP redirect URI (infra/keycloak) names it
+    .WithHttpEndpoint(port: 8081, targetPort: 80)
     .WithHttpHealthCheck("/headless/health")
     .WithExternalHttpEndpoints();
 
-api.WithEnvironment("Providers__Commerce", "Drupal")
-    .WithEnvironment("Drupal__BaseUrl", commerce.GetEndpoint("http"))
-    .WithEnvironment("Drupal__PublicBaseUrl", commerce.GetEndpoint("http"))
-    .WithEnvironment("Drupal__ApiKey", commerceApiKey);
+api.WithEnvironment("Providers__Commerce", "NopCommerce")
+    .WithEnvironment("NopCommerce__BaseUrl", commerce.GetEndpoint("http"))
+    .WithEnvironment("NopCommerce__PublicBaseUrl", commerce.GetEndpoint("http"))
+    .WithEnvironment("NopCommerce__ApiKey", commerceApiKey);
 
 // The CMS pushes content changes to the API, and its product picker searches the API's products (endpoint references
 // only, no startup dependency).
@@ -241,7 +226,7 @@ var web = builder.AddJavaScriptApp("web", "./src/Web", "dev")
     .WithEnvironment("STAFF_OIDC_CLIENT_ID", "web-staff")
     .WithEnvironment("STAFF_OIDC_CLIENT_SECRET", webStaffOidcSecret)
     .WithEnvironment("CMS_BACKOFFICE_URL", ReferenceExpression.Create($"{cms.GetEndpoint("https")}/umbraco"))
-    .WithEnvironment("COMMERCE_ADMIN_URL", commerce.GetEndpoint("http"))
+    .WithEnvironment("COMMERCE_ADMIN_URL", ReferenceExpression.Create($"{commerce.GetEndpoint("http")}/admin"))
     .WithEnvironment("LOGS_URL", seqProxy.GetEndpoint("http"))
     .WithEnvironment("IDP_ADMIN_URL", $"{KeycloakUrl}/admin/staff/console/")
     .WithEnvironment("ASTRO_TELEMETRY_DISABLED", "1") // Astro CLI usage pings would otherwise show up as fetch spans

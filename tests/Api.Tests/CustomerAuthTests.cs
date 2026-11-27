@@ -136,7 +136,7 @@ public sealed class CustomerAuthTests
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Providers:Commerce"] = "Drupal",
+            ["Providers:Commerce"] = "NopCommerce",
             ["CustomerAuth:Authority"] = authOn ? Issuer : null,
             ["CustomerAuth:Audience"] = "shop-api",
         });
