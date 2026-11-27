@@ -108,7 +108,7 @@ public sealed class MeilisearchProductIndex(MeilisearchClient client) : IProduct
         }
     }
 
-    private static string? Filter(ProductFilters filters)
+    internal static string? Filter(ProductFilters filters)
     {
         var clauses = new List<string>();
         if (filters.Category is not null)
@@ -129,6 +129,11 @@ public sealed class MeilisearchProductIndex(MeilisearchClient client) : IProduct
         if (filters.InStock is not null)
         {
             clauses.Add($"{AvailabilityFacet} = {(filters.InStock.Value ? InStock : OutOfStock)}");
+        }
+
+        if (filters.MaxPrice is not null)
+        {
+            clauses.Add(string.Create(CultureInfo.InvariantCulture, $"price <= {filters.MaxPrice}"));
         }
 
         return clauses.Count == 0 ? null : string.Join(" AND ", clauses);

@@ -1,5 +1,5 @@
 using System.Reflection;
-using Api.Commerce.Drupal;
+using Api.Commerce.NopCommerce;
 using Api.Commerce.Meilisearch;
 
 namespace Api.Commerce;
@@ -18,12 +18,12 @@ public static class CommerceServiceCollectionExtensions
         {
             case var off when IsOff(off):
                 return builder;
-            case "Drupal":
-                builder.AddDrupalCommerceSource();
+            case "NopCommerce":
+                builder.AddNopCommerceSource();
                 break;
             default:
                 throw new InvalidOperationException(
-                    $"Unknown commerce provider '{provider}'. Set Providers:Commerce to one of: Drupal, None.");
+                    $"Unknown commerce provider '{provider}'. Set Providers:Commerce to one of: NopCommerce, None.");
         }
 
         builder.Services.AddSingleton<IProductIndex, MeilisearchProductIndex>();

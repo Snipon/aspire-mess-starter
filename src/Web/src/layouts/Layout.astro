@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import AccountMenu from '../components/AccountMenu.astro';
+import ChatWidget from '../components/ChatWidget.astro';
 import Logo from '../components/Logo.astro';
 import MiniCart from '../components/MiniCart.astro';
 import SearchInput from '../components/SearchInput.astro';
@@ -10,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { getNavigation, type Image, type NavItem } from '../lib/api/client';
 import { authEnabled } from '../lib/auth';
 import { cardImageUrl } from '../lib/image';
-import { siteUrl } from '../lib/site';
+import { chatEnabled, siteUrl } from '../lib/site';
 import { jsonLd } from '../lib/structured-data';
 import { staffEnabled } from '../lib/staff';
 
@@ -176,7 +177,7 @@ const q = Astro.url.pathname === '/search' ? (Astro.url.searchParams.get('q') ??
       <div class="mx-auto flex max-w-987 flex-col gap-21 px-13 py-55 sm:flex-row sm:items-end sm:justify-between sm:px-21">
         <p class="font-heading text-21 font-medium text-foreground">{siteName}</p>
         <p class="max-w-377 text-13">
-          Content from Umbraco, products from Drupal Commerce, search by Meilisearch, served by Astro.{' '}
+          Content from Umbraco, products from nopCommerce, search by Meilisearch, served by Astro.{' '}
           <a href="/status" class="text-foreground underline underline-offset-4 hover:text-primary">
             System status
           </a>
@@ -193,5 +194,6 @@ const q = Astro.url.pathname === '/search' ? (Astro.url.searchParams.get('q') ??
         </p>
       </div>
     </footer>
+    {chatEnabled() && <ChatWidget />}
   </body>
 </html>

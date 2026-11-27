@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Api.Auth;
+using Api.Chat;
 using Api.Commerce;
 using Api.Content;
 using Api.Endpoints;
@@ -17,6 +18,7 @@ builder.AddContentSource();
 builder.AddSearchIndex();
 builder.AddCommerce();
 builder.AddCustomerAuth();
+builder.AddChat();
 
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton(TimeProvider.System);
@@ -73,6 +75,7 @@ var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseCustomerAuth();
+app.UseRateLimiter();
 
 // OpenAPI + Scalar are mapped in every environment on purpose (demo); restrict with RequireAuthorization or an
 // environment check if the API is exposed publicly.
@@ -83,6 +86,7 @@ app.MapContentEndpoints();
 app.MapPreviewEndpoints();
 app.MapSearchEndpoints();
 app.MapCommerceEndpoints(app.Configuration);
+app.MapChatEndpoints();
 app.MapStatusEndpoints();
 app.MapDefaultEndpoints();
 

@@ -132,6 +132,68 @@
         }
       }
     },
+    "/api/chat": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Ask the site assistant",
+        "description": "Answers the last (`user`) message of the conversation with the local chat model, from the site's pages and products matching it (content search and product index); answers link them by site path. At most 20 messages of up to 2000 characters each. Streams `text/event-stream`: a first `sources` event lists the pages and products the answer may name (`sources`: title and path, for linking mentions the model left unlinked), `message` events carry pieces of the Markdown answer, and an `error` event (with a message for the visitor) ends an answer that broke off. 503 when no chat model is configured, 429 when too many answers are being generated. Never cached.",
+        "operationId": "Chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/SseItemOfChatDelta"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/status": {
       "get": {
         "tags": [
@@ -1572,6 +1634,76 @@
           }
         }
       },
+      "ChatDelta": {
+        "required": [
+          "text"
+        ],
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "sources": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ChatSourceLink"
+            }
+          }
+        }
+      },
+      "ChatRequest": {
+        "required": [
+          "messages"
+        ],
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            }
+          }
+        }
+      },
+      "ChatSourceLink": {
+        "required": [
+          "title",
+          "path"
+        ],
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatTurn": {
+        "required": [
+          "role",
+          "content"
+        ],
+        "type": "object",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/ChatTurnRole"
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatTurnRole": {
+        "enum": [
+          "user",
+          "assistant"
+        ]
+      },
       "CheckoutRequest": {
         "required": [
           "email",
@@ -2679,6 +2811,33 @@
           }
         }
       },
+      "SseItemOfChatDelta": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatDelta"
+          },
+          "eventType": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "eventId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reconnectionInterval": {
+            "pattern": "^-?(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "StatusReport": {
         "required": [
           "status",
@@ -2753,6 +2912,9 @@
     },
     {
       "name": "Customer"
+    },
+    {
+      "name": "Chat"
     },
     {
       "name": "Status"

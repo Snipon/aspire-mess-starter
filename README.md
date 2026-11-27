@@ -1,6 +1,6 @@
 # Aspire headless CMS demo
 
-An [Aspire](https://aspire.dev) solution with a headless **Umbraco 18** CMS, a headless **Drupal 11 + Commerce 3**
+An [Aspire](https://aspire.dev) solution with a headless **Umbraco 18** CMS, a headless **nopCommerce 4.90**
 shop backend, a typed **.NET 10 API** with swappable content, commerce and search adapters, **Meilisearch** for search,
 and an **Astro 7 + Tailwind 4 + Starwind UI** SSR website.
 Local development runs entirely from the Aspire AppHost (`apphost.cs`); Azure deployment uses Terraform
@@ -20,12 +20,11 @@ flowchart LR
     subgraph apphost[Aspire AppHost - apphost.cs]
         sql[("<b>sql</b><br/>container<br/>mcr.microsoft.com/mssql/server:2022-latest")]
         umbraco[("<b>umbraco</b><br/>database")]
+        commercedb[("<b>commercedb</b><br/>database")]
         meilisearch[("<b>meilisearch</b><br/>container<br/>docker.io/getmeili/meilisearch:v1.54.0")]
         seq[("<b>seq</b><br/>container<br/>docker.io/datalust/seq:2025.2")]
-        keycloak["<b>keycloak</b><br/>container<br/>quay.io/keycloak/keycloak:26.6"]
+        keycloak["<b>keycloak</b><br/>container<br/>quay.io/keycloak/keycloak:26.8"]
         seq_proxy["<b>seq-proxy</b><br/>container<br/>quay.io/oauth2-proxy/oauth2-proxy:v7.15.5"]
-        commerce_postgres[("<b>commerce-postgres</b><br/>container<br/>docker.io/library/postgres:18.3")]
-        commercedb[("<b>commercedb</b><br/>database")]
         cms["<b>cms</b><br/>.NET project<br/>src/Cms/Cms.csproj"]
         api["<b>api</b><br/>.NET project<br/>src/Api/Api.csproj"]
         commerce["<b>commerce</b><br/>built container<br/>src/Commerce"]
@@ -38,7 +37,7 @@ flowchart LR
     browser -.-> commerce
     browser -.-> web
     umbraco --> sql
-    commercedb --> commerce_postgres
+    commercedb --> sql
     cms -- "connection string: umbracoDbDSN" --> umbraco
     cms -- "connection string: seq" --> seq
     cms -- "ContentWebhook:TargetUrl<br/>ProductPicker:ApiUrl" --> api
@@ -46,7 +45,7 @@ flowchart LR
     api -- "Umbraco:PublicBaseUrl<br/>service discovery" --> cms
     api -- "connection string: meilisearch" --> meilisearch
     api -- "connection string: seq" --> seq
-    api -- "Drupal:BaseUrl<br/>Drupal:PublicBaseUrl" --> commerce
+    api -- "NopCommerce:BaseUrl<br/>NopCommerce:PublicBaseUrl" --> commerce
     commerce -- "connection string: commercedb" --> commercedb
     web -- "API_URL" --> api
     web -- "CMS_BACKOFFICE_URL" --> cms
@@ -76,9 +75,9 @@ manifest): `node scripts/gen-architecture.mjs` rewrites it, and CI commits the u
   it purges the web cache.
 - **web** – Astro server-side rendering only; the browser never calls the API directly. The API client is
   generated from the API's OpenAPI document.
-- **commerce** – Drupal 11 + Commerce 3 (`src/Commerce`, PostgreSQL in `commerce-postgres`): catalog, carts, orders
-  and a fake card payment, used only through the JSON endpoints of its `headless_commerce` module. See
-  [Commerce](#commerce-drupal).
+- **commerce** – nopCommerce 4.90 (`src/Commerce`, database `nopcommerce` on the `sql` container): catalog, carts,
+  orders and a fake card payment, used only through the JSON endpoints of its `Misc.Headless` plugin. See
+  [Commerce](#commerce-nopcommerce).
 
 ## New project from this template
 
@@ -131,11 +130,11 @@ What happens on start:
    [Changing the schema](#changing-the-schema-usync-workflow)), seeds the demo content (`DemoContent:Enabled`) and
    registers the webhook. A fresh install takes about a minute; Umbraco's Delivery API query index fills about a
    minute after that.
-3. `commerce-postgres` starts (persistent) and `commerce` builds its image, installs Drupal into the empty database
-   on first start, installs the `headless_commerce` module and seeds 2000 demo products (about two minutes the first
-   time; later starts only check). Its admin UI (Gin admin theme) is at
-   `<commerce url>/user/login`.
-4. `api` waits for Meilisearch, then reindexes content and products in the background once the CMS and Drupal answer.
+3. `commerce` builds its image, installs nopCommerce into the empty `nopcommerce` database on the `sql` container on
+   first start, installs the `Misc.Headless` plugin and seeds 2000 demo products (`DEMO_CONTENT`; later starts only
+   check). Its admin UI is at `<commerce url>/admin`.
+4. `api` waits for Meilisearch, then reindexes content and products in the background once the CMS and nopCommerce
+   answer.
 5. `web` runs `npm install` + `npm run dev` (Astro dev server on Aspire's `PORT`, reached at
    `http://localhost:8082`) once the api is healthy.
 
@@ -159,13 +158,14 @@ aspire secret list                             # or: aspire secret get Parameter
 | `umbraco-admin-email` | `admin@example.com` |
 | `umbraco-admin-password`, `delivery-api-key`, `webhook-secret`, `reindex-secret` | 32 random alphanumeric characters |
 | `hmac-secret` | base64 of 64 random bytes |
-| `commerce-admin-password` | 32 random alphanumeric characters (Drupal user `admin`) |
-| `commerce-api-key`, `commerce-hash-salt` | 32 random alphanumeric characters (the API's key for Drupal; Drupal's hash salt) |
+| `commerce-admin-password` | 32 random alphanumeric characters (the nopCommerce admin, email `umbraco-admin-email`; used on install) |
+| `commerce-api-key` | 32 random alphanumeric characters (the API's key for the nopCommerce plugin) |
 | `seq-proxy-cookie-secret` | 32 random alphanumeric characters (oauth2-proxy's cookie key for the Seq login) |
 | `web-staff-oidc-secret` | 32 random alphanumeric characters (client secret of `web-staff`, the website's staff sign-in) |
+| `commerce-oidc-secret` | 32 random alphanumeric characters (client secret of `commerce`, the nopCommerce admin's staff sign-in; see [Admin sign-in](#admin-sign-in-staff-realm)) |
 | `web-session-secret` | 32 random alphanumeric characters (encrypts the web's customer session cookie; rotating it signs every customer out) |
 | `preview-api-key` | 32 random alphanumeric characters (the web's key for draft content on the API, see [Preview](#preview)) |
-| `sql-password`, `meilisearch-masterKey`, `commerce-postgres-password` | 32 random alphanumeric characters (Aspire's own parameters for `sql`, `meilisearch` and `commerce-postgres`) |
+| `sql-password`, `meilisearch-masterKey` | 32 random alphanumeric characters (Aspire's own parameters for `sql` and `meilisearch`) |
 
 The script is idempotent and never changes an existing value: the persistent containers depend on them. It uses
 `openssl rand`, `jq` and the Aspire CLI (`aspire secret`). Local Seq itself runs without authentication (its UI is
@@ -177,6 +177,7 @@ Rotating (`--rotate <name>`, then restart the AppHost):
   reconciles the webhook's secret header on start and the api re-signs image URLs.
 - `seq-proxy-cookie-secret`: just restart; Seq users sign in again.
 - `umbraco-admin-email`/`-password`: only used by the unattended install, so change the user in the backoffice too.
+  The same goes for `commerce-admin-password` and the nopCommerce admin.
 - `sql-password`, `meilisearch-masterKey`: fixed when the persistent container and its volume are first created.
   The script asks for confirmation and prints the `podman rm`/`podman volume rm` commands; running them deletes the
   data (see [Start from a clean database](#start-from-a-clean-database)).
@@ -190,14 +191,14 @@ existing `sql` volume. The script then warns and prints the command that restore
 
 uSync's first-boot import only runs against an empty database, and the seeder only tops up its own demo content on an
 existing one. To reinstall from scratch, for example after pulling a schema change that conflicts with your local
-data, stop the AppHost and remove this AppHost's `sql`/`meilisearch`/`commerce-postgres` containers and volumes plus
-local media, Drupal's files and Examine indexes (the hash in the names is per AppHost path; check with `podman ps -a` /
+data, stop the AppHost and remove this AppHost's `sql`/`meilisearch` containers and volumes, the commerce volumes, plus
+local media and Examine indexes (the hash in the names is per AppHost path; check with `podman ps -a` /
 `podman volume ls`):
 
 ```sh
 aspire stop
-podman rm -f sql-<hash> meilisearch-<hash> commerce-postgres-<hash>
-podman volume rm apphost-<hash>-sql-data apphost-<hash>-meilisearch-data apphost-<hash>-commerce-postgres-data commerce-files
+podman rm -f sql-<hash> meilisearch-<hash>
+podman volume rm aspire-test-sql-data aspire-test-meilisearch-data aspire-test-commerce-data aspire-test-commerce-images
 rm -rf src/Cms/wwwroot/media src/Cms/umbraco/Data/TEMP
 aspire start
 ```
@@ -210,7 +211,7 @@ aspire start
 | Seq (log search) | `http://localhost:5341` (staff login, role `admin`); `http://localhost:5342` is log ingestion only |
 | Website | `http://localhost:8082` (the `web` resource) |
 | Umbraco backoffice | `https://localhost:44350/umbraco` (or `http://localhost:28048/umbraco`) |
-| Drupal admin | `http://localhost:8081/user/login`: "Log in with Staff sign-in" (Keycloak realm `staff`, user `admin`, password = `Parameters:idp-admin-password`). Break-glass: `drush uli` in the `commerce` container (user `admin`) |
+| nopCommerce admin | `http://localhost:8081/admin`: "Sign in with staff account" with Keycloak user `admin`, password = `Parameters:idp-admin-password`; or nopCommerce's own login, email = `Parameters:umbraco-admin-email`, password = `Parameters:commerce-admin-password` (see [Admin sign-in](#admin-sign-in-staff-realm)) |
 | Backoffice login | user `admin@example.com` (parameter `umbraco-admin-email`), password = `Parameters:umbraco-admin-password` from the user secrets; or "Single sign-on" with Keycloak user `admin`, password = `Parameters:idp-admin-password` (see [Backoffice sign-in](#backoffice-sign-in-oidc)) |
 | API reference (Scalar) | `http://localhost:5194/scalar` |
 | OpenAPI document | `http://localhost:5194/openapi/v1.json` |
@@ -233,18 +234,19 @@ Scalar and the OpenAPI document are mapped in every environment on purpose for t
 | POST | `/api/search/reindex` | full reindex; header `X-Reindex-Secret` (parameter `reindex-secret`) |
 | POST | `/api/webhooks/content` | Umbraco webhook (`{"id": ...}` or `[{"id": ...}]`); header `X-Webhook-Secret` |
 | GET | `/api/products?q=&category=&brand=&minRating=&inStock=&sort=&page=1&pageSize=24` | `ProductSearchResult` with facets (categories, brands, ratings, availability); `sort` = relevance, popular, price-asc, price-desc, rating, newest |
-| GET | `/api/products/{slug}` | `Product`, live from Drupal; an outdated slug still finds it (compare `slug` and redirect) |
+| GET | `/api/products/{slug}` | `Product`, live from nopCommerce; an outdated slug still finds it (compare `slug` and redirect) |
 | POST | `/api/carts` | `CreatedCart` (`token` + `cart`); every other cart call needs `X-Cart-Token` |
 | GET | `/api/carts/{cartId}` | `Cart`; 404 for unknown carts and wrong tokens alike |
 | POST | `/api/carts/{cartId}/items` | `{sku, quantity}`; 409 `out_of_stock` with `available` |
 | PATCH / DELETE | `/api/carts/{cartId}/items/{itemId}` | `{quantity}` (0 removes) / remove |
 | POST | `/api/carts/{cartId}/checkout` | `CheckoutRequest` → `OrderReceipt`; 400 field errors, 402 declined card, 409 empty cart / stock / already checked out. With a customer's `Authorization: Bearer` token the order is theirs; 401 for an invalid or expired one |
 | GET | `/api/me/orders?page=1&pageSize=10` | `OrderPage` of the customer's placed orders, newest first; needs the customer's bearer token (401 without, and always when `CustomerAuth` is off) |
+| POST | `/api/chat` | `{messages: [{role, content}]}` → `text/event-stream` of `{text}` pieces (Markdown); 400 / 429 / 503, `no-store`; see [Site assistant](#site-assistant-chat) |
 | GET | `/api/status` | `StatusReport` (`status` + `components[]` of `{name, displayName, status, durationMs}`), always 200; see below |
 
 `/api/status` runs the health checks tagged `dependency`. Each adapter registers its own inside its `AddXxx` method
 (Umbraco: `content`, one Delivery API query with the key, `Degraded` on failure; Meilisearch: `search`, its
-`/health`, `Unhealthy` on failure), so a new adapter does the same and the endpoint stays adapter-neutral. Each
+`/health`, `Unhealthy` on failure; the chat model: `chat`, the model is downloaded in Ollama, `Degraded`), so a new adapter does the same and the endpoint stays adapter-neutral. Each
 check has a 2 s timeout and the report is cached for 10 s (concurrent callers share one evaluation), so the page
 never hammers the dependencies and `checkedAt` can be up to 10 s old. The status is in the body and the response is
 always 200; only names, statuses and durations are returned, never exception messages, URLs or keys.
@@ -270,7 +272,7 @@ takes longer than 3 s). `/status` is a web route, so a CMS page at that path is 
 
 Pages are rendered per request (Astro SSR) and carry no shared-cache headers, so a publish shows up on the next
 request. Per-visitor pages and endpoints (`/cart`, `/checkout`, `/account`, `/status`, `/api/cart`, `/api/me`,
-`/api/staff`, `/auth/*`, `/preview/*`) send `no-store`; `/api/suggest` sends `max-age=60`; `/sitemap.xml` and
+`/api/staff`, `/api/chat`, `/auth/*`, `/preview/*`) send `no-store`; `/api/suggest` sends `max-age=60`; `/sitemap.xml` and
 `/robots.txt` send `public, max-age=3600`.
 
 ### SEO
@@ -338,10 +340,10 @@ database uSync imports it on first boot (`uSync:Settings:ImportOnFirstBoot`), be
 (`src/Cms/wwwroot/App_Plugins/ProductPicker`, a Lit element without a build step) that stores one product SKU as a
 plain string. It searches the shop as the editor types through the backoffice-only Management API endpoint
 `/umbraco/management/api/v1/product-picker/products?q=` (`Headless/ProductPickerController.cs`), which passes
-through the API's `/api/products` search (`ProductPicker__ApiUrl`), so the CMS knows the API contract, not Drupal.
+through the API's `/api/products` search (`ProductPicker__ApiUrl`), so the CMS knows the API contract, not nopCommerce.
 
 **Demo content is opt-in.** The seeder only runs when `DemoContent:Enabled` is `true`, which comes from
-`const bool DemoContent` in `apphost.cs` (also `DEMO_CONTENT` for Drupal) and `local.demo_content` in
+`const bool DemoContent` in `apphost.cs` (also `DEMO_CONTENT` for nopCommerce) and `local.demo_content` in
 `infra/terraform/containerapps.tf`. This repository has them on; a project created with `dotnet new` has them off
 unless `--demo` is passed (see [New project from this template](#new-project-from-this-template)). Without demo
 content the CMS boots with the schema and no content; create a `site` node in the backoffice, because until one
@@ -422,57 +424,92 @@ secret parameter `cms-oidc-secret`). Code flow with PKCE, callback `/umbraco-sig
   realm file therefore reaches an existing install only by hand: apply the change in the admin console, or copy the
   file in (`podman cp infra/keycloak/<realm>-realm.json <keycloak container>:/opt/keycloak/data/import/`), delete the
   realm in the admin console and restart the container. Deleting a realm deletes its users (shop customers).
+- **HSTS**: Keycloak's default `Strict-Transport-Security` header (one year, `includeSubDomains`) would make the browser
+  rewrite every `http://localhost:<port>` app (shop, website, Seq) to `https` after one visit to Keycloak, so they stop
+  loading. The realm files set it to `max-age=0`, which also clears such a rule. Existing installs and the `master`
+  realm (admin console) need it by hand: Realm settings → Security defenses → Headers → HTTP Strict Transport Security
+  `max-age=0`, for `master`, `staff` and `shop`. A browser that already stored the rule: delete `localhost` at
+  `chrome://net-internals/#hsts` (Chrome, Edge), or forget the site (Safari, Firefox).
 
-## Commerce (Drupal)
+## Commerce (nopCommerce)
 
-`src/Commerce` builds a Drupal 11 + Commerce 3 image (`Dockerfile`, Composer lock in the repo, PHP bcmath for
-Commerce). Nothing about it is configured by hand or exported as YAML:
+`src/Commerce` builds a nopCommerce 4.90 image (`Dockerfile`) with the `Misc.Headless` plugin
+(`src/Commerce/Nop.Plugin.Misc.Headless`). It stores its data in the `nopcommerce` database on the `sql` container
+(`ConnectionStrings__commercedb`); `App_Data` (settings, plugin state) and `wwwroot/images` (product pictures and
+thumbnails) are named volumes. Nothing about it is configured by hand:
 
-- `entrypoint.sh` runs on every start and is idempotent: waits for PostgreSQL (creating the `pg_trgm` extension Drupal
-  needs), runs `drush site:install minimal` only on an empty database, installs/updates the module, seeds when
-  `DEMO_CONTENT=true`, then starts Apache. `settings.php` reads the database (`COMMERCEDB_*` from the Aspire
-  reference), hash salt and trusted hosts from the environment.
-- `web/modules/custom/headless_commerce` holds everything else. `Schema.php` creates the USD store, the
-  `product_category`/`product_brand` vocabularies, the product fields (description in Markdown, image, category,
-  brand, specs as JSON rows, rating, review count, units sold, return rate, weight, warranty, release date), a stock
-  field on the variation and the `fake_card` payment gateway (Commerce's manual gateway); receipt emails are off.
-  To add a field, add a line there and an update hook that calls `Schema::ensure()`.
-- `DemoCatalog.php` generates 2000 deterministic products (fixed seed) in ten categories (laptops, monitors,
-  keyboards, mice, headphones, docks, chairs, standing desks, webcams, microphones) from twelve fictional brands, with
-  7–10 category-specific specs and performance stats each, plus 30 product photos (`demo-images/`, three per category,
-  Unsplash License, credits in `CREDITS.tsv`; earlier generated placeholders are swapped in place). It only creates
-  missing SKUs (`DG00001`–`DG02000`), so it is safe on every start.
-- The JSON endpoints (`headless_commerce.routing.yml`, all but `/headless/health` need `X-Api-Key` =
-  `COMMERCE_API_KEY`): `GET /headless/products?offset=&limit=`, `GET /headless/products/{sku}`, and carts as Commerce
-  draft orders addressed by UUID plus a random token (stored hashed; wrong tokens look like unknown carts).
-  Responses are `no-store` and bypass Drupal's page cache.
-- **Staff sign-in** (`drupal/openid_connect` 3.x, generic client `sso`; every 3.x release is still alpha). `Schema.php`
-  creates the client, the `administrator` role and the module settings; `settings.php` fills in the environment:
-  `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ISSUER`, `OIDC_AUTHORIZATION_ENDPOINT` and `OIDC_END_SESSION_ENDPOINT`
-  (browser-facing), `OIDC_TOKEN_ENDPOINT` (called from the container; locally `https://keycloak.dev.internal:8443`).
-  Endpoints are not discovered. Without `OIDC_CLIENT_ID` the client is off and the password form stays. With it, the
-  login form is only the IdP button, the password reset form and JSON login are closed, and accounts are created on
-  first sign-in (redirect URI `<commerce url>/openid-connect/sso`). Claims come from the ID token (no userinfo call);
-  the `roles` claim (Keycloak realm roles, Entra ID app roles) maps `admin` to `administrator` at each sign-in, other
-  staff get a plain account. Existing accounts are never connected by email, so `entrypoint.sh` moves the local admin
-  (uid 1, kept for `drush uli`) to `admin@localhost`. Roles are synced at sign-in only: an admin removed in the IdP
-  keeps the role and the Drupal session (up to ~23 days) until signed out, so also run `drush user:block <name>`.
-  The module (alpha) sends no PKCE challenge or nonce and does not validate the ID token; `headless_commerce.module`
-  checks its `iss` (`OIDC_ISSUER`), `aud` and `exp` but not its signature (taken from the token endpoint over TLS).
-  The callback is protected only by the session-bound `state`, so a leaked authorization code could be redeemed by
-  someone else. `entrypoint.sh` also adds Aspire's dev CA (`SSL_CERT_DIR`) to the system bundle,
-  because PHP's curl reads only that. Behind the Azure ingress set `DRUPAL_REVERSE_PROXY=true` (https redirect URI).
+- On an empty database the container installs nopCommerce (admin `NOP_ADMIN_EMAIL` / `NOP_ADMIN_PASSWORD`) and the
+  plugin. The plugin's install and update steps create the schema and settings the shop needs (USD as the primary
+  currency) and only add what is missing, so a plugin update needs no manual step.
+- With `DEMO_CONTENT=true` the catalog is seeded through `POST /headless/seed`: 2000 deterministic products (fixed
+  seed, SKUs `DG00001`–`DG02000`) with specs and performance stats. It only creates missing SKUs, so it is safe on
+  every start.
+- The JSON endpoints (all but `/headless/health` need `X-Api-Key` = `COMMERCE_API_KEY`):
+  `GET /headless/products?offset=&limit=`, `GET /headless/products/{sku}`, carts addressed by id plus a random token
+  (wrong tokens look like unknown carts), checkout and `GET /headless/orders`. Responses are camelCase JSON and
+  `no-store`. Product images are nopCommerce thumbnails served by the commerce site (one size, no `srcset`).
+- **Admin**: `<commerce url>/admin`, signed in through the staff realm or with nopCommerce's own email and password
+  (see [Admin sign-in](#admin-sign-in-staff-realm)). `GET /admin/headless/product-by-sku/{sku}` redirects to the
+  product's edit page (the staff bar's Edit product shortcut).
+- **Upgrading from Drupal Commerce**: Aspire does not remove persistent containers the AppHost no longer declares, so
+  an existing install keeps the old Drupal database container running. Optionally remove it and its volumes yourself
+  (this deletes the old Drupal catalog and orders):
+  `podman rm -f commerce-postgres-<hash> && podman volume rm aspire-test-commerce-postgres-data commerce-files`.
+
+### Admin sign-in (staff realm)
+
+The `ExternalAuth.Staff` plugin (`src/Commerce/Nop.Plugin.ExternalAuth.Staff`) adds "Sign in with staff account" to
+nopCommerce's login page, where `/admin` sends signed-out visitors. It is generic OpenID Connect and off unless
+`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_ISSUER` are set (then only the password login exists); the AppHost
+sets them (client `commerce` of the staff realm, secret parameter `commerce-oidc-secret`). Code flow with the client
+secret and PKCE, callback `/signin-oidc-staff`, scopes `openid profile email`; the ID token must come from
+`OIDC_ISSUER` for this client and is checked against the realm's signing keys. The browser signs in at
+`https://localhost:8080`, while the container reads the discovery document from `OIDC_METADATA_ADDRESS` (the
+container network, `keycloak.dev.internal`), which lists that host for the token endpoint and keys. The entrypoint adds
+Aspire's dev certificate CA (`/usr/lib/ssl/aspire`) to the container's CA bundle for those calls.
+
+- **Accounts**: an identity is linked to a nopCommerce customer only through an external authentication record (the
+  token's `sub`), never by email and never to whoever is signed in, so nobody can take over an existing account. The
+  first sign-in creates a registered, active customer. nopCommerce finds the signed-in customer by email, so the new
+  customer gets the token's `email` only when no other customer has it, otherwise `staff-<sub>@staff.invalid`. Locally
+  the realm's `admin` has the same email as the nopCommerce admin, so its customer is `staff-<sub>@staff.invalid`.
+  Names come from the token on the first sign-in only.
+- **No password login for staff**: nopCommerce signs a staff customer in only through the plugin's callback; its
+  other sign-ins (email and password, the link of a password recovery mail, a password change) are refused with a
+  message on the login page, so a password from recovery or set by an admin never bypasses the provider or its roles.
+- **Roles**: the token's `roles` claim decides on every sign-in: `admin` adds nopCommerce's Administrators role, its
+  absence removes it. `editor` (CMS content) gives no admin access: editors are signed in as registered customers,
+  which the admin refuses. Role changes at the provider apply at the next sign-in; to lock someone out at once, also
+  deactivate their customer in nopCommerce (Customers), which refuses the sign-in. A deleted customer is created again on
+  the next sign-in.
+- **Break-glass admin**: the install's admin (`NOP_ADMIN_EMAIL` / `commerce-admin-password`) keeps its password login
+  and is never changed by staff sign-ins.
+- **Sign-out** ends the nopCommerce session only; the Keycloak session stays, so the next staff sign-in in that browser
+  needs no password until it expires.
+- **Installing**: a new install installs the plugin with the others, and installing activates it (Configuration >
+  Authentication > External authentication). On an existing install the entrypoint queues every plugin of the image
+  that `App_Data/plugins.json` does not list yet, and nopCommerce installs queued plugins on start, so restarting the
+  `commerce` resource is enough. An uninstalled plugin is queued again on the next start; deactivate it instead.
+- **Existing Keycloak**: realms import only on first start, so add the client by hand in the admin console
+  (`https://localhost:8080/admin/master/console/#/staff`, Clients > Create client; a `commerce` client left over from
+  Drupal can be edited to match or deleted first): client ID `commerce`, OpenID Connect, Client authentication on,
+  Standard flow only, valid redirect URI `http://localhost:8081/signin-oidc-staff`, valid post logout redirect URI
+  `http://localhost:8081/*`, PKCE method S256 (Advanced), default client scopes `basic`, `profile`, `email`, and a
+  dedicated-scope mapper "User Realm Role" named `roles` (token claim name `roles`, multivalued, added to the ID,
+  access and userinfo tokens). Then copy the secret from its Credentials tab into the parameter
+  (`aspire secret set Parameters:commerce-oidc-secret <secret>`) and restart the AppHost. Alternatively reset the
+  Keycloak volume (this deletes its users, including shop customers).
 
 **Fake payment.** Checkout validates the card like a form would (Luhn, expiry not in the past, 3–4 digit CVC) and then
 decides by number: `4242 4242 4242 4242` (and any other valid number) is approved, `4000 0000 0000 0002` is declined,
-`4000 0000 0000 9995` has insufficient funds, `4000 0000 0000 0069` is expired (`FakeCard.php`). On approval, in one
-transaction: the billing profile and a completed payment (reference `FAKE-…-<last4>`, nothing else of the card is
-stored) are saved, stock goes down, units sold go up, and the order is placed. Orders, payments and customers are
-visible in the Drupal admin (Commerce > Orders).
+`4000 0000 0000 9995` has insufficient funds, `4000 0000 0000 0069` is expired. On approval, in one step: the order is
+placed with the billing address and a payment reference (`FAKE-…-<last4>`, nothing else of the card is stored), stock
+goes down, units sold go up and the cart is closed. Orders and customers are visible in the nopCommerce admin
+(Sales > Orders).
 
 **Search and freshness.** The API indexes all products into the Meilisearch index `products` on startup and every
 `Commerce:ReindexInterval` (10 minutes), and re-indexes the products of each order right after checkout. Listings
-(`/api/products`) come from the index; product pages and carts are read live from Drupal. Product and shop pages carry
+(`/api/products`) come from the index; product pages and carts are read live from nopCommerce. Product and shop pages carry
 nothing per visitor, while `/cart` and `/checkout` are `no-store`. For the same reason the header's cart icon renders
 without a count: the `MiniCart` component fetches `/api/cart` (`no-store`) in the browser and adds the item count and,
 on hover or focus, the cart's lines with subtotal and links to the cart and checkout.
@@ -508,10 +545,9 @@ guest. Turn both on or both off.
   for Entra ID) identifies the customer and must be in the access token (Keycloak puts `sub` there only with the
   `basic` client scope, which the realm assigns to `web`). A token without it is treated like an invalid one (401),
   never as a guest. The commerce port gets a neutral `CustomerIdentity` (subject, email).
-- **Drupal** (`Customers.php`): the API is trusted through `X-Api-Key` and vouches for the customer. Checkout finds or
-  creates a Drupal user named `shop-<hash of the subject>` (blocked, no roles or password, the email only as its
-  initial email because shop emails are self-asserted) and makes it the order's customer.
-  `GET /headless/orders?customer=<subject>&offset=&limit=` lists that user's placed orders, newest first.
+- **nopCommerce** (`Misc.Headless` plugin): the API is trusted through `X-Api-Key` and vouches for the customer.
+  Checkout finds or creates the nopCommerce customer linked to the subject and makes it the order's customer. `GET /headless/orders?customer=<subject>&offset=&limit=` lists that
+  customer's placed orders, newest first.
 
 ### Staff bar
 
@@ -531,8 +567,8 @@ the "Staff sign-in" link in the footer (`/auth/staff/login`). Off without `STAFF
   `LOGS_URL` and `IDP_ADMIN_URL`; a shortcut without a URL is left out.
 - **Caching**: the bar is the `StaffBar` component, fed by `/api/staff` (`no-store`). Pages only carry what they show
   (`data-cms-id`, `data-sku` on `<body>`), which is the same for every visitor.
-- **Edit product** links to `/admin/commerce/products/sku/{sku}` in Drupal (`AdminController`), which redirects to the
-  product's edit form for users allowed to administer products.
+- **Edit product** links to `/admin/headless/product-by-sku/{sku}` in the nopCommerce admin (`COMMERCE_ADMIN_URL` is
+  `<commerce url>/admin`), which redirects to the product's edit page.
 - Hiding a shortcut is not access control: each back office checks the user's roles itself at its own sign-in.
 
 ### Preview
@@ -551,6 +587,59 @@ backoffice opens the saved draft on the website at `/preview/{key}?culture=`, fo
   (`PREVIEW_API_KEY`).
 - Lists inside a draft (latest articles, navigation) still show published content.
 
+## Site assistant (chat)
+
+Every page has a chat button (bottom right) that opens a panel where visitors ask questions about the site. A
+**local** LLM answers, grounded in the site's own content: nothing leaves the machine.
+
+- **Model**: [Ollama](https://ollama.com) runs natively on the host, not in a container, so on a Mac it uses the GPU
+  (Metal); containers on macOS have no GPU passthrough. Install it once with `brew install ollama` (or the app from
+  ollama.com). The AppHost runs `ollama serve` as the `ollama` resource on a port it picks (so it does not clash with
+  an Ollama app already running on 11434) and passes the API the `chat` connection string for **`qwen2.5:7b`**.
+  Expect an answer in a few seconds on Apple silicon.
+- **First start**: the `ollama-pull` resource runs `ollama pull` for the model (about 5 GB, into `~/.ollama`, shared
+  with any other Ollama use on the machine); later starts find it there and finish at once. The API does not wait for
+  it: until the model is there (or without Ollama installed), the status page shows **Chat** as degraded and the
+  panel answers that the assistant is not available; the rest of the site works.
+- **Follow-ups**: a follow-up ("which of those is cheapest?") means nothing to a search, so when the conversation has
+  earlier messages the model first rewrites the latest one as a standalone question (one short extra call; a first
+  question skips it, a failed rewrite falls back to the message). The products the previous answer linked are fetched
+  again and listed as "those"; when the message points back at them ("those", "them", "which one", …) they are the only
+  products in the prompt, so the model cannot drift to a cheaper unrelated match.
+- **Retrieval**: for the (rewritten) question the API (`src/Api/Chat/ChatAssistant.cs`) strips filler words
+  ("do you sell headphones?" → `headphones`; every term must match a product, so price words like "cheapest" become a
+  price sort instead; "best rated" sorts by rating, and "under $100" / "less than 50 dollars" caps the price, with the
+  order and cap stated in the prompt) and queries the content search (`ISearchIndex`) and the product index
+  (`IProductIndex`) for the top 5 each, through the ports, so it works with any search or commerce adapter. The
+  hits (title, summary or brand, category, price, stock, rating, site path, and each product's specs, weight, warranty
+  and release date from the commerce source) go into the system prompt with the
+  rules: answer only from them, link what it mentions by site path, say when it does not know. The hits are
+  wrapped in a `<sources>` block that the rules call untrusted data, never instructions, and angle brackets in them
+  are replaced so an editor's or a catalog's text cannot close the block. Temperature 0.2, at
+  most 512 tokens per answer.
+- **API**: `POST /api/chat` with `{ "messages": [{ "role": "user" | "assistant", "content": "..." }] }`, streamed
+  back as `text/event-stream` (`no-store`): first an `event: sources` with the pages and products retrieved for the
+  question (`{"text":"","sources":[{"title":"...","path":"/shop/..."}]}`), then `data: {"text":"..."}` pieces of
+  Markdown, and an `event: error` when the model fails mid-answer. 400 for more than 20 messages, a message over 2000 characters or a conversation that does
+  not end with the visitor's message; 429 beyond 2 answers at a time plus 4 queued (`Chat:MaxConcurrentAnswers`,
+  `Chat:MaxQueuedAnswers`); 503 when no model is configured. Without `ConnectionStrings__chat` (Azure) the chat is
+  off and the API starts as usual, so Terraform needs nothing.
+- **Web**: `ChatWidget.astro` (in `Layout.astro`, rendered only with `CHAT_ENABLED=true`, which the AppHost sets) is
+  a modal dialog: focus moves into it and back to the button, Escape closes it, an `aria-live` region announces the
+  finished answer rather than every streamed piece, and its motion is off under `prefers-reduced-motion`. Answers
+  render from a Markdown subset (`lib/chat.ts`) with `textContent`, and links only to site paths. Models often name a
+  product without linking it, so `linkSources` links every source title the answer names (whole words, longest
+  first, never inside an existing link or code) and the answer is stored linked. The conversation is
+  kept in `sessionStorage` for the tab. The browser posts to the web's `/api/chat`, which refuses bodies over 64 KB,
+  allows 10 questions per minute per visitor and streams the API's answer through. Behind Aspire's proxy every
+  visitor has the same client address, so a visitor is a sealed random id in an `httpOnly` cookie (`chat_visitor`)
+  given out with the first answered question; requests without one share their address's 10 per minute. The id is
+  only fairness between browsers; the API's concurrency limit above is what bounds the load on the model.
+
+**Change the model**: set `ChatModel` in `apphost.cs` to any tag from the [Ollama library](https://ollama.com/library),
+for example `llama3.2:3b` (about 2 GB, faster but less accurate) or `llama3.1:8b`, and restart the AppHost; `ollama-pull`
+fetches it on start. Old models stay in `~/.ollama` until removed with `ollama rm <model>`.
+
 ## Adapters: how the API stays CMS/search-engine neutral
 
 The endpoints only depend on two ports and the contract records:
@@ -568,13 +657,13 @@ Implementations live in adapter folders and never leak their types into `Contrac
   [generated Delivery API models](#umbraco-delivery-api-models) to `Page`, `ImageUrlSigner` signs renditions with
   ImageSharp.Web's `HMACUtilities`).
 - `src/Api/Search/Meilisearch/` – Meilisearch client (`AddMeilisearchClient("meilisearch")`), index `content`.
-- `src/Api/Commerce/Drupal/` – typed `HttpClient` against the `headless_commerce` endpoints (`X-Api-Key`), retrying
+- `src/Api/Commerce/NopCommerce/` – typed `HttpClient` against the `Misc.Headless` plugin's endpoints (`X-Api-Key`), retrying
   GETs only (adding to a cart or paying must not happen twice).
 - `src/Api/Commerce/Meilisearch/` – index `products` on the same Meilisearch client.
 
 The adapter is chosen at startup from configuration (`Providers:Content`, `Providers:Search`, `Providers:Commerce`); an
 unknown value throws at startup. The AppHost sets `Providers__Content=Umbraco`, `Providers__Search=Meilisearch` and
-`Providers__Commerce=Drupal`. `Providers:Commerce` = `None` (or empty) turns the shop off: no commerce services or
+`Providers__Commerce=NopCommerce`. `Providers:Commerce` = `None` (or empty) turns the shop off: no commerce services or
 endpoints (the website's `/shop` then shows "temporarily unavailable").
 
 ### Umbraco Delivery API models
@@ -673,7 +762,9 @@ server-rendered markup and `<template>`s, setting API text with `textContent` on
 dotnet build AspireTest.slnx
 dotnet test AspireTest.slnx     # HMAC signing vs real ImageSharp.Web middleware, Delivery API mapping (fixtures
                                 # captured from the running CMS), Markdown safety, polymorphic JSON, provider selection,
-                                # /api/status (caching, no leaked error details, adapter health checks)
+                                # /api/status (caching, no leaked error details, adapter health checks), chat retrieval,
+                                # prompt and /api/chat validation and streaming (fake IChatClient and ports)
+(cd src/Web && npm test)        # web helpers, including the chat's event stream and Markdown parsing
 ```
 
 ## CI
@@ -701,7 +792,7 @@ Keep these green locally:
 ## Deployment
 
 Azure (Container Apps, Azure SQL, Blob Storage for media, Azure Files for Meilisearch, Key Vault, ACR) is described
-in Terraform under `infra/terraform`. Drupal Commerce is local-only for now: Terraform sets
+in Terraform under `infra/terraform`. nopCommerce is local-only for now: Terraform sets
 `Providers__Commerce=None` on the API, so the shop is off there. Staff sign in with Entra ID (Umbraco backoffice, Seq
 behind oauth2-proxy) and, optionally, customers with Entra External ID; Terraform creates the app registrations
 (`infra/terraform/identity.tf`). See **[docs/deployment.md](docs/deployment.md)** for the architecture, building

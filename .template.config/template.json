@@ -1,11 +1,11 @@
 {
   "$schema": "http://json.schemastore.org/template",
   "author": "AKQA",
-  "classifications": ["Aspire", "Umbraco", "Drupal", "Astro", "Headless", "Solution"],
+  "classifications": ["Aspire", "Umbraco", "nopCommerce", "Astro", "Headless", "Solution"],
   "identity": "AspireHeadless.Solution",
   "name": "Aspire headless CMS + commerce",
   "shortName": "aspire-headless",
-  "description": "Aspire solution: headless Umbraco, Drupal Commerce, .NET API, Meilisearch, Keycloak and an Astro website.",
+  "description": "Aspire solution: headless Umbraco, nopCommerce, .NET API, Meilisearch, Keycloak and an Astro website.",
   "tags": { "language": "C#", "type": "solution" },
   "preferNameDirectory": true,
   "forms": {

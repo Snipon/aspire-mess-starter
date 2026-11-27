@@ -1,0 +1,356 @@
+---
+import MessageChatbotIcon from '@tabler/icons/outline/message-chatbot.svg';
+import PlayerStopIcon from '@tabler/icons/outline/player-stop.svg';
+import RefreshIcon from '@tabler/icons/outline/refresh.svg';
+import SendIcon from '@tabler/icons/outline/send.svg';
+import XIcon from '@tabler/icons/outline/x.svg';
+import { ButtonVariants } from '@/components/starwind/button';
+import { InputVariants } from '@/components/starwind/input';
+
+/**
+ * The site assistant: a floating button that opens a chat panel (a modal dialog: focus moves in and back, Escape
+ * closes). Questions go to /api/chat, which proxies the API's streamed answer; the conversation is kept for the tab in
+ * sessionStorage. Answers are rendered from a Markdown subset with textContent and site-path links only (lib/chat.ts).
+ * Without JavaScript nothing is shown.
+ */
+---
+
+<site-chat>
+  <button
+    type="button"
+    hidden
+    data-open
+    aria-haspopup="dialog"
+    aria-expanded="false"
+    aria-controls="site-chat"
+    class={ButtonVariants.button({
+      variant: 'signal',
+      size: 'icon-lg',
+      class: 'fixed right-13 bottom-13 z-20 rounded-full shadow-lg sm:right-21 sm:bottom-21',
+    })}
+  >
+    <MessageChatbotIcon aria-hidden="true" />
+    <span class="sr-only">Ask the site assistant</span>
+  </button>
+
+  <dialog
+    id="site-chat"
+    aria-labelledby="site-chat-title"
+    aria-describedby="site-chat-note"
+    class="fixed inset-auto right-0 bottom-0 m-0 h-[min(38.125rem,100dvh)] max-h-none w-full max-w-none flex-col border border-border bg-popover text-popover-foreground shadow-lg transition-[opacity,translate] duration-233 ease-out backdrop:bg-ink/13 open:flex motion-reduce:transition-none starting:open:translate-y-13 starting:open:opacity-0 sm:right-21 sm:bottom-21 sm:h-[min(38.125rem,calc(100dvh-2.625rem))] sm:w-377"
+  >
+    <div class="flex items-start gap-5 border-b border-border p-13">
+      <div class="min-w-0 flex-1">
+        <h2 id="site-chat-title" class="font-heading text-21 font-medium">Ask the site</h2>
+        <p id="site-chat-note" class="text-13 text-muted-foreground">
+          A local AI model answers from this site's pages and products. It can be wrong: check the linked pages.
+        </p>
+      </div>
+      <button type="button" data-clear title="New conversation" class={ButtonVariants.button({ variant: 'ghost', size: 'icon' })}>
+        <RefreshIcon aria-hidden="true" />
+        <span class="sr-only">New conversation</span>
+      </button>
+      <button type="button" data-close title="Close" class={ButtonVariants.button({ variant: 'ghost', size: 'icon' })}>
+        <XIcon aria-hidden="true" />
+        <span class="sr-only">Close</span>
+      </button>
+    </div>
+
+    <div data-scroller class="flex-1 overflow-y-auto p-13">
+      <p data-empty class="text-13 text-muted-foreground">
+        Ask about the articles, the blog or the shop, for example “Which headphones are in stock?”
+      </p>
+      <ol data-log aria-label="Conversation" class="space-y-13"></ol>
+    </div>
+    {/* Streamed text is not announced piece by piece: this region announces the start and then the whole answer. */}
+    <p data-status aria-live="polite" class="sr-only"></p>
+
+    <form data-form class="flex items-end gap-8 border-t border-border p-13">
+      <label for="site-chat-input" class="sr-only">Your question</label>
+      <textarea
+        id="site-chat-input"
+        rows="2"
+        maxlength="2000"
+        placeholder="Ask a question"
+        enterkeyhint="send"
+        aria-describedby="site-chat-hint"
+        class={InputVariants.input({ class: 'h-auto resize-none' })}></textarea>
+      <span id="site-chat-hint" class="sr-only">Enter sends, Shift+Enter starts a new line.</span>
+      <button type="submit" data-send class={ButtonVariants.button({ variant: 'signal', size: 'icon' })}>
+        <SendIcon aria-hidden="true" data-idle />
+        <PlayerStopIcon aria-hidden="true" data-busy class="hidden" />
+        <span class="sr-only" data-send-label>Send</span>
+      </button>
+    </form>
+
+    <template data-user>
+      <li class="ml-auto w-fit max-w-[85%] rounded-5 bg-muted px-13 py-8 whitespace-pre-wrap">
+        <span class="sr-only">You:</span>
+        <span data-text></span>
+      </li>
+    </template>
+    <template data-assistant>
+      <li class="max-w-[95%]">
+        <span class="sr-only">Assistant:</span>
+        <div data-text class="space-y-8 break-words"></div>
+        <p data-typing hidden class="animate-pulse text-muted-foreground motion-reduce:animate-none" aria-hidden="true">…</p>
+        <p data-error hidden class="text-13 text-destructive"></p>
+      </li>
+    </template>
+  </dialog>
+</site-chat>
+
+<script>
+  import { linkSources, parseMarkdown, plainText, takeEvents, type Inline, type SourceLink, type Turn } from '@/lib/chat';
+
+  const STORAGE_KEY = 'site-chat';
+  // The API's limits: the latest messages are sent, each cut to the maximum length.
+  const MAX_MESSAGES = 20;
+  const MAX_LENGTH = 2000;
+  const MESSAGES: Record<number, string> = {
+    429: 'Too many questions right now. Please wait a minute and try again.',
+    503: 'The assistant is not available right now. Please try again later.',
+  };
+  const FAILED = 'Sorry, the assistant could not answer. Please try again.';
+
+  function loadTurns(): Turn[] {
+    try {
+      const turns: unknown = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '[]');
+      return Array.isArray(turns) ? turns.filter((t): t is Turn => typeof t?.content === 'string' && (t.role === 'user' || t.role === 'assistant')) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveTurns(turns: Turn[]) {
+    try {
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(turns.slice(-MAX_MESSAGES)));
+    } catch {
+      // Storage full or blocked: the conversation lasts as long as the page.
+    }
+  }
+
+  function renderInline(parts: Inline[]): Node[] {
+    return parts.map((part) => {
+      if (part.kind === 'text') return document.createTextNode(part.text);
+      if (part.kind === 'code') {
+        const code = document.createElement('code');
+        code.className = 'rounded-2 bg-muted px-3 text-13';
+        code.textContent = part.text;
+        return code;
+      }
+      if (part.kind === 'link') {
+        const a = document.createElement('a');
+        a.href = part.href;
+        a.className = 'text-primary underline decoration-1 underline-offset-4 hover:text-foreground';
+        a.textContent = part.text;
+        return a;
+      }
+      const mark = document.createElement(part.kind);
+      mark.append(...renderInline(part.content));
+      return mark;
+    });
+  }
+
+  function renderMarkdown(target: Element, markdown: string) {
+    target.replaceChildren(
+      ...parseMarkdown(markdown).map((block) => {
+        if (block.kind === 'p') {
+          const p = document.createElement('p');
+          p.className = 'whitespace-pre-line';
+          p.append(...renderInline(block.content));
+          return p;
+        }
+        const list = document.createElement(block.kind);
+        list.className = block.kind === 'ul' ? 'list-disc space-y-3 pl-21' : 'list-decimal space-y-3 pl-21';
+        list.append(
+          ...block.items.map((item) => {
+            const li = document.createElement('li');
+            li.append(...renderInline(item));
+            return li;
+          }),
+        );
+        return list;
+      }),
+    );
+  }
+
+  class SiteChat extends HTMLElement {
+    private turns: Turn[] = [];
+    private answering?: AbortController;
+
+    private get dialog() {
+      return this.querySelector('dialog')!;
+    }
+    private get opener() {
+      return this.querySelector<HTMLButtonElement>('[data-open]')!;
+    }
+    private get input() {
+      return this.querySelector('textarea')!;
+    }
+    private get log() {
+      return this.querySelector('[data-log]')!;
+    }
+    private get scroller() {
+      return this.querySelector<HTMLElement>('[data-scroller]')!;
+    }
+    private get status() {
+      return this.querySelector('[data-status]')!;
+    }
+
+    connectedCallback() {
+      this.turns = loadTurns();
+      for (const turn of this.turns) this.addMessage(turn.role).render(turn.content);
+      this.syncEmpty();
+
+      this.opener.hidden = false;
+      this.opener.addEventListener('click', () => {
+        this.dialog.showModal();
+        this.opener.setAttribute('aria-expanded', 'true');
+        this.input.focus();
+        this.scrollToEnd();
+      });
+      // Escape, the close button and a click on the backdrop; the browser returns focus to the opener.
+      this.dialog.addEventListener('close', () => this.opener.setAttribute('aria-expanded', 'false'));
+      // Only a press that starts on the backdrop closes: a drag out of the panel (selecting text) ends on the dialog too.
+      let downOnBackdrop = false;
+      this.dialog.addEventListener('pointerdown', (e) => (downOnBackdrop = e.target === this.dialog));
+      this.dialog.addEventListener('click', (e) => downOnBackdrop && e.target === this.dialog && this.dialog.close());
+      this.querySelector('[data-close]')!.addEventListener('click', () => this.dialog.close());
+      this.querySelector('[data-clear]')!.addEventListener('click', () => {
+        this.answering?.abort();
+        this.turns = [];
+        saveTurns(this.turns);
+        this.log.replaceChildren();
+        this.syncEmpty();
+        this.status.textContent = 'New conversation.';
+        this.input.focus();
+      });
+      this.input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          // While answering, Enter keeps the next question in the box; only the stop button stops the answer.
+          if (!this.answering) this.querySelector('form')!.requestSubmit();
+        }
+      });
+      this.querySelector('form')!.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (this.answering) this.answering.abort();
+        else void this.ask();
+      });
+    }
+
+    /** Adds a message to the log; `render` fills it, `fail` shows an error under it. */
+    private addMessage(role: Turn['role']) {
+      const template = this.querySelector<HTMLTemplateElement>(role === 'user' ? 'template[data-user]' : 'template[data-assistant]')!;
+      const li = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+      this.log.append(li);
+      this.syncEmpty();
+      const text = li.querySelector('[data-text]')!;
+      return {
+        element: li,
+        render: (content: string) => (role === 'user' ? (text.textContent = content) : renderMarkdown(text, content)),
+        typing: (on: boolean) => {
+          const typing = li.querySelector<HTMLElement>('[data-typing]');
+          if (typing) typing.hidden = !on;
+        },
+        fail: (message: string) => {
+          const error = li.querySelector<HTMLElement>('[data-error]')!;
+          error.textContent = message;
+          error.hidden = false;
+        },
+      };
+    }
+
+    private syncEmpty() {
+      this.querySelector<HTMLElement>('[data-empty]')!.hidden = this.log.childElementCount > 0;
+    }
+
+    private scrollToEnd() {
+      this.scroller.scrollTop = this.scroller.scrollHeight;
+    }
+
+    private setBusy(busy: boolean) {
+      this.querySelector('[data-idle]')!.classList.toggle('hidden', busy);
+      this.querySelector('[data-busy]')!.classList.toggle('hidden', !busy);
+      this.querySelector('[data-send-label]')!.textContent = busy ? 'Stop answering' : 'Send';
+      this.log.setAttribute('aria-busy', String(busy));
+    }
+
+    private async ask() {
+      const question = this.input.value.trim().slice(0, MAX_LENGTH);
+      if (!question) return;
+      this.input.value = '';
+      this.turns.push({ role: 'user', content: question });
+      saveTurns(this.turns);
+      this.addMessage('user').render(question);
+      const reply = this.addMessage('assistant');
+      reply.typing(true);
+      this.scrollToEnd();
+
+      const controller = (this.answering = new AbortController());
+      this.setBusy(true);
+      this.status.textContent = 'The assistant is answering…';
+      let answer = '';
+      let sources: SourceLink[] = [];
+      let error = '';
+      try {
+        const messages = this.turns.slice(-MAX_MESSAGES).map((t) => ({ role: t.role, content: t.content.slice(0, MAX_LENGTH) }));
+        const response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages }),
+          signal: controller.signal,
+        });
+        if (!response.ok || !response.body) {
+          error = MESSAGES[response.status] ?? FAILED;
+        } else {
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          let buffer = '';
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const { events, rest } = takeEvents(buffer + value);
+            buffer = rest;
+            for (const { event, data } of events) {
+              const delta = JSON.parse(data) as { text?: string; sources?: SourceLink[] };
+              const text = delta.text ?? '';
+              if (event === 'sources') sources = delta.sources ?? [];
+              else if (event === 'error') error = text || FAILED;
+              else answer += text;
+            }
+            if (answer) {
+              reply.typing(false);
+              reply.render(linkSources(answer, sources));
+              this.scrollToEnd();
+            }
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) error = FAILED;
+      } finally {
+        this.answering = undefined;
+        this.setBusy(false);
+      }
+
+      if (!reply.element.isConnected) return; // the conversation was cleared meanwhile
+      reply.typing(false);
+      if (answer) {
+        answer = linkSources(answer, sources); // stored linked: a reload has no sources but shows the same links
+        this.turns.push({ role: 'assistant', content: answer });
+        saveTurns(this.turns);
+      } else {
+        // Nothing to keep: forget the question so a reload does not show it unanswered and a retry does not send it twice.
+        this.turns.pop();
+        saveTurns(this.turns);
+        if (!this.input.value) this.input.value = question;
+        error ||= 'Stopped.';
+      }
+      if (error) reply.fail(error);
+      this.status.textContent = [answer && plainText(parseMarkdown(answer)), error].filter(Boolean).join(' ');
+      this.scrollToEnd();
+    }
+  }
+
+  customElements.define('site-chat', SiteChat);
+</script>

@@ -1,0 +1,206 @@
+---
+// Pong on the front page, drawn on a canvas (rules in src/lib/pong.ts). Click to play, so nothing moves on its own; the
+// game pauses whenever the canvas loses focus or the tab is hidden.
+import { ButtonVariants } from '@/components/starwind/button';
+---
+
+<section aria-labelledby="pong-heading" class="mt-55 sm:mt-89">
+  <div data-reveal class="flex flex-wrap items-baseline justify-between gap-x-13 gap-y-5">
+    <h2 id="pong-heading" class="text-34 font-medium">Play Pong</h2>
+    <p id="pong-controls" class="text-13 text-muted-foreground">W/S, arrow keys or drag. First to 7. Esc leaves the game.</p>
+  </div>
+  {/* Fixed dark colours, not theme tokens: the field looks the same in both themes. */}
+  <pong-game class="mt-21 block">
+    <div class="relative aspect-video overflow-hidden rounded-5 border border-border bg-[#241c18] text-[#fbf7f4]">
+      <canvas
+        role="application"
+        aria-label="Pong game: you are the left paddle"
+        aria-describedby="pong-controls"
+        tabindex="-1"
+        class="absolute inset-0 h-full w-full touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      ></canvas>
+      <div data-overlay class="absolute inset-0 flex flex-col items-center justify-center gap-13 p-21 text-center">
+        <p data-message class="text-21 font-medium"></p>
+        <button type="button" data-play class={ButtonVariants.button({ variant: 'signal', size: 'lg' })}>Play</button>
+      </div>
+    </div>
+    <p data-status aria-live="polite" class="sr-only"></p>
+  </pong-game>
+</section>
+
+<script>
+  import { FIELD, PADDLE, BALL, newGame, step, winner, type PlayerInput, type PongState } from '@/lib/pong';
+
+  const foreground = '#fbf7f4';
+  const keysUp = new Set(['w', 'W', 'ArrowUp']);
+  const keysDown = new Set(['s', 'S', 'ArrowDown']);
+
+  class PongGame extends HTMLElement {
+    #abort = new AbortController();
+    #state?: PongState;
+    #input: PlayerInput = { direction: 0 };
+    #held = new Set<string>();
+    #frame = 0;
+    #last = 0;
+
+    #part<T extends HTMLElement>(name: string) {
+      return this.querySelector<T>(`[data-${name}]`)!;
+    }
+
+    get #canvas() {
+      return this.querySelector('canvas')!;
+    }
+
+    get #running() {
+      return !!this.#state && winner(this.#state) === undefined && !document.hidden && document.activeElement === this.#canvas;
+    }
+
+    connectedCallback() {
+      this.#abort = new AbortController();
+      const signal = this.#abort.signal;
+      const canvas = this.#canvas;
+
+      this.#part('play').addEventListener('click', () => {
+        if (this.#state && winner(this.#state) === undefined) canvas.focus(); // Continue
+        else this.#start();
+      }, { signal });
+      new ResizeObserver(() => this.#resize()).observe(canvas);
+
+      canvas.addEventListener('focus', () => this.#update(), { signal });
+      canvas.addEventListener('blur', () => {
+        this.#held.clear();
+        this.#update();
+      }, { signal });
+      document.addEventListener('visibilitychange', () => this.#update(), { signal });
+
+      canvas.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') return canvas.blur();
+        if (event.key === ' ') {
+          event.preventDefault();
+          if (this.#state && winner(this.#state) !== undefined) this.#start();
+          return;
+        }
+        if (keysUp.has(event.key) || keysDown.has(event.key)) {
+          // The game uses these; keep them from scrolling the page.
+          event.preventDefault();
+          this.#held.add(event.key);
+        }
+      }, { signal });
+      canvas.addEventListener('keyup', (event) => this.#held.delete(event.key), { signal });
+
+      canvas.addEventListener('pointerdown', (event) => {
+        canvas.focus();
+        canvas.setPointerCapture(event.pointerId);
+        if (this.#state && winner(this.#state) !== undefined) this.#start();
+        this.#input.target = this.#fieldY(event);
+      }, { signal });
+      canvas.addEventListener('pointermove', (event) => {
+        if (canvas.hasPointerCapture(event.pointerId)) this.#input.target = this.#fieldY(event);
+      }, { signal });
+      for (const type of ['pointerup', 'pointercancel'] as const) {
+        canvas.addEventListener(type, () => (this.#input.target = undefined), { signal });
+      }
+    }
+
+    disconnectedCallback() {
+      this.#abort.abort();
+      cancelAnimationFrame(this.#frame);
+    }
+
+    #start() {
+      this.#state = newGame();
+      this.#canvas.tabIndex = 0;
+      this.#canvas.focus();
+      this.#announce();
+      this.#update();
+    }
+
+    /** Starts or stops the frame loop and shows the overlay that matches the game's state. */
+    #update() {
+      cancelAnimationFrame(this.#frame);
+      const state = this.#state;
+      const won = state ? winner(state) : undefined;
+      const overlay = this.#part('overlay');
+      const message = this.#part('message');
+      const play = this.#part<HTMLButtonElement>('play');
+
+      overlay.hidden = !state ? false : this.#running;
+      message.textContent = won === 0 ? 'You win!' : won === 1 ? 'The computer wins.' : state ? 'Paused' : '';
+      play.textContent = won !== undefined ? 'Play again' : state ? 'Continue' : 'Play';
+      play.hidden = false;
+
+      if (this.#running) {
+        this.#last = performance.now();
+        this.#frame = requestAnimationFrame((now) => this.#tick(now));
+      }
+      this.#draw();
+    }
+
+    #tick(now: number) {
+      const state = this.#state!;
+      // Capped, so a long frame (or a breakpoint) cannot move the ball through a paddle in one jump.
+      const dt = Math.min((now - this.#last) / 1000, 1 / 30);
+      this.#last = now;
+      const up = [...this.#held].some((key) => keysUp.has(key));
+      const down = [...this.#held].some((key) => keysDown.has(key));
+      this.#input.direction = Number(down) - Number(up);
+
+      if (step(state, dt, this.#input) !== undefined) {
+        this.#announce();
+        if (winner(state) !== undefined) return this.#update();
+      }
+      this.#draw();
+      this.#frame = requestAnimationFrame((next) => this.#tick(next));
+    }
+
+    #announce() {
+      const [you, computer] = this.#state!.score;
+      this.#part('status').textContent = `You ${you}, computer ${computer}.`;
+    }
+
+    /** Sizes the canvas buffer to its box at the device pixel ratio (at most 2). */
+    #resize() {
+      const canvas = this.#canvas;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(canvas.clientWidth * ratio);
+      canvas.height = Math.round(canvas.clientHeight * ratio);
+      this.#draw();
+    }
+
+    #fieldY(event: PointerEvent) {
+      const box = this.#canvas.getBoundingClientRect();
+      return ((event.clientY - box.top) / box.height) * FIELD.height;
+    }
+
+    #draw() {
+      const canvas = this.#canvas;
+      const context = canvas.getContext('2d');
+      if (!context || !canvas.width) return;
+      // The box is 16:9 like the field, so one scale fits both axes.
+      const scale = canvas.width / FIELD.width;
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      context.clearRect(0, 0, FIELD.width, FIELD.height);
+      const state = this.#state;
+      if (!state) return;
+
+      context.fillStyle = foreground;
+      context.globalAlpha = 0.25;
+      for (let y = 1; y < FIELD.height; y += 6) context.fillRect(FIELD.width / 2 - 0.25, y, 0.5, 3);
+      context.globalAlpha = 0.6;
+      context.font = '500 12px system-ui, sans-serif';
+      context.textAlign = 'center';
+      context.fillText(String(state.score[0]), FIELD.width / 2 - 16, 16);
+      context.fillText(String(state.score[1]), FIELD.width / 2 + 16, 16);
+      context.globalAlpha = 1;
+
+      const paddle = (x: number, y: number) => context.fillRect(x, y - PADDLE.height / 2, PADDLE.width, PADDLE.height);
+      paddle(PADDLE.inset, state.left);
+      paddle(FIELD.width - PADDLE.inset - PADDLE.width, state.right);
+      if (winner(state) === undefined) {
+        context.fillRect(state.ball.x - BALL.size / 2, state.ball.y - BALL.size / 2, BALL.size, BALL.size);
+      }
+    }
+  }
+
+  customElements.define('pong-game', PongGame);
+</script>

@@ -4,7 +4,7 @@ namespace Api.Commerce;
 
 /// <summary>
 /// Port for the commerce backend: the catalog (live, per product, and in full for indexing), carts, checkout and the
-/// customers' order history. Implemented by a commerce adapter (see <c>Commerce/Drupal</c>). Cart calls carry the
+/// customers' order history. Implemented by a commerce adapter (see <c>Commerce/NopCommerce</c>). Cart calls carry the
 /// cart's token.
 /// </summary>
 public interface ICommerceSource

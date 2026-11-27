@@ -29,6 +29,8 @@ export type FacetCount = components['schemas']['FacetCount'];
 export type ProblemDetails = components['schemas']['ProblemDetails'];
 export type StatusReport = components['schemas']['StatusReport'];
 export type HealthState = components['schemas']['HealthState'];
+export type ChatRequest = components['schemas']['ChatRequest'];
+export type ChatTurn = components['schemas']['ChatTurn'];
 
 /** Timeout for calls whose failure the page can survive (navigation, status). */
 const API_TIMEOUT_MS = 3000;
@@ -43,16 +45,21 @@ let client: ReturnType<typeof createClient<paths>> | undefined;
  */
 export function api() {
   if (!client) {
-    const baseUrl = process.env.API_URL;
-    if (!baseUrl) throw new Error('API_URL environment variable is not set.');
     client = createClient<paths>({
-      baseUrl: baseUrl.replace(/\/+$/, ''),
+      baseUrl: apiBaseUrl(),
       // Keeps a shorter per-call signal (navigation, status) and adds the default bound.
       fetch: (request) =>
         fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(DEFAULT_TIMEOUT_MS)]) }),
     });
   }
   return client;
+}
+
+/** The API's base URL (server-side only), also for calls the typed client cannot make, like streaming the chat. */
+export function apiBaseUrl(): string {
+  const baseUrl = process.env.API_URL;
+  if (!baseUrl) throw new Error('API_URL environment variable is not set.');
+  return baseUrl.replace(/\/+$/, '');
 }
 
 /** Navigation for the layout; a failing API must not take every page down with it. */
