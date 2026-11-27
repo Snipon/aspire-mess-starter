@@ -32,9 +32,13 @@ public sealed partial class ChatAssistant(
     // Kept low: the answer should restate the sources, not improvise.
     private static readonly ChatOptions Options = new() { Temperature = 0.2f, MaxOutputTokens = 512 };
 
-    // Question and filler words that would only dilute a keyword search ("do you sell headphones" -> "headphones").
+    // Question and filler words that would only dilute a keyword search ("do you sell headphones" -> "headphones"). The
+    // search needs every term to match a product, so a word no product has ("cheapest") would find nothing; price words
+    // become a sort instead (PriceSort).
     private static readonly HashSet<string> StopWords =
     [
+        "what's", "whats", "cheap", "cheaper", "cheapest", "cost", "costs", "expensive", "highest", "least", "lowest",
+        "price", "priced", "prices", "priciest",
         "a", "about", "all", "also", "am", "an", "and", "any", "anything", "are", "as", "at", "be", "been", "best", "buy",
         "but", "by", "can", "could", "did", "do", "does", "find", "for", "from", "get", "give", "got", "had", "has",
         "have", "hello", "help", "hi", "how", "i", "i'm", "if", "in", "into", "is", "it", "its", "know", "like", "look",
@@ -105,7 +109,7 @@ public sealed partial class ChatAssistant(
         var items = products is null
             ? Task.FromResult<ProductSummary[]>([])
             : SafeAsync("product index", async () =>
-                (await products.SearchAsync(query, 1, MaxSources, new ProductFilters(), ProductSort.Relevance, ct)).Items);
+                (await products.SearchAsync(query, 1, MaxSources, new ProductFilters(), PriceSort(question), ct)).Items);
         var hits = await items;
         return new ChatSources(await pages, hits, await SpecsAsync(hits));
 
@@ -144,12 +148,21 @@ public sealed partial class ChatAssistant(
         .. sources.Products.Select(p => new ChatSourceLink(p.Title, p.Path)),
     ];
 
+    /// <summary>"The cheapest …" lists the lowest prices first, "the most expensive …" the highest; otherwise relevance.</summary>
+    internal static ProductSort PriceSort(string question) => question.ToLowerInvariant() switch
+    {
+        var q when CheapWords().IsMatch(q) => ProductSort.PriceAsc,
+        var q when DearWords().IsMatch(q) => ProductSort.PriceDesc,
+        _ => ProductSort.Relevance,
+    };
+
     /// <summary>The keywords of a question, for the search ports; the trimmed question when it has none.</summary>
     internal static string SearchTerms(string question)
     {
         var terms = Word().Matches(question.ToLowerInvariant())
             .Select(m => m.Value)
-            .Where(w => !StopWords.Contains(w))
+            // Single letters are mostly split contractions ("what’s" with a typographic apostrophe).
+            .Where(w => (w.Length > 1 || char.IsDigit(w[0])) && !StopWords.Contains(w))
             .Distinct()
             .Take(MaxSearchTerms);
         var query = string.Join(' ', terms);
@@ -253,6 +266,12 @@ public sealed partial class ChatAssistant(
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
+
+    [GeneratedRegex(@"\b(cheap|cheaper|cheapest|least expensive|lowest[- ]priced?|lowest price|budget)\b")]
+    private static partial Regex CheapWords();
+
+    [GeneratedRegex(@"\b(most expensive|priciest|highest[- ]priced?|highest price)\b")]
+    private static partial Regex DearWords();
 }
 
 /// <summary>What the answer may draw on: matching pages, matching products and those products' specs by SKU.</summary>

@@ -29,11 +29,20 @@ public sealed class ChatTests
 
     [Theory]
     [InlineData("Do you sell headphones?", "headphones")]
-    [InlineData("What is the price of the USB-C hub, please", "price usb-c hub")]
+    [InlineData("What is the price of the USB-C hub, please", "usb-c hub")]
+    [InlineData("What’s the cheapest webcam with autofocus?", "webcam autofocus")] // price words sort instead
     [InlineData("Tell me about llama3.2 and   caching!", "llama3.2 caching")]
     [InlineData("how are you?", "how are you?")] // nothing but filler: searched as asked
     public void Search_terms_drop_filler_words(string question, string expected) =>
         Assert.Equal(expected, ChatAssistant.SearchTerms(question));
+
+    [Theory]
+    [InlineData("What's the cheapest webcam with autofocus?", ProductSort.PriceAsc)]
+    [InlineData("Which is the least expensive dock?", ProductSort.PriceAsc)]
+    [InlineData("Show me your most expensive laptop", ProductSort.PriceDesc)]
+    [InlineData("Do you sell headphones?", ProductSort.Relevance)]
+    public void Price_words_sort_the_products(string question, ProductSort expected) =>
+        Assert.Equal(expected, ChatAssistant.PriceSort(question));
 
     [Fact]
     public async Task Retrieves_the_top_pages_and_products_for_the_question()
