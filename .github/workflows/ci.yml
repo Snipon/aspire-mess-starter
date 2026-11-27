@@ -100,7 +100,8 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.*.props', 'apphost.cs') }}
           restore-keys: nuget-${{ runner.os }}-
 
-      # Runs the AppHost with the manifest publisher and rewrites the Mermaid block in README.md.
+      # Runs the AppHost's publish-manifest step through the Aspire CLI (fetched with dnx at the AppHost's SDK version,
+      # since the runner has none installed) and rewrites the Mermaid block in README.md.
       - name: Generate diagram
         run: node scripts/gen-architecture.mjs
 

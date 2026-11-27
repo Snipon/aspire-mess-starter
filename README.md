@@ -22,6 +22,9 @@ flowchart LR
         umbraco[("<b>umbraco</b><br/>database")]
         commercedb[("<b>commercedb</b><br/>database")]
         meilisearch[("<b>meilisearch</b><br/>container<br/>docker.io/getmeili/meilisearch:v1.54.0")]
+        ollama["<b>ollama</b><br/>executable.v0"]
+        ollama_pull["<b>ollama-pull</b><br/>executable.v0"]
+        chat[("<b>chat</b><br/>database")]
         seq[("<b>seq</b><br/>container<br/>docker.io/datalust/seq:2025.2")]
         keycloak["<b>keycloak</b><br/>container<br/>quay.io/keycloak/keycloak:26.8"]
         seq_proxy["<b>seq-proxy</b><br/>container<br/>quay.io/oauth2-proxy/oauth2-proxy:v7.15.5"]
@@ -38,6 +41,8 @@ flowchart LR
     browser -.-> web
     umbraco --> sql
     commercedb --> sql
+    ollama_pull -- "OLLAMA_HOST" --> ollama
+    chat --> ollama
     cms -- "connection string: umbracoDbDSN" --> umbraco
     cms -- "connection string: seq" --> seq
     cms -- "ContentWebhook:TargetUrl<br/>ProductPicker:ApiUrl" --> api
@@ -45,6 +50,7 @@ flowchart LR
     api -- "Umbraco:PublicBaseUrl<br/>service discovery" --> cms
     api -- "connection string: meilisearch" --> meilisearch
     api -- "connection string: seq" --> seq
+    api -- "connection string: chat" --> chat
     api -- "NopCommerce:BaseUrl<br/>NopCommerce:PublicBaseUrl" --> commerce
     commerce -- "connection string: commercedb" --> commercedb
     web -- "API_URL" --> api

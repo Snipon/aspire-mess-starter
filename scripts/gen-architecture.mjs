@@ -18,19 +18,30 @@ const readmePath = join(root, 'README.md');
 const START = '<!-- architecture:start -->';
 const END = '<!-- architecture:end -->';
 
+/** `aspire` on PATH, or the CLI of the AppHost's SDK version through dnx (CI has no CLI installed). */
+function aspireCli() {
+  try {
+    execFileSync('aspire', ['--version'], { stdio: 'ignore' });
+    return ['aspire'];
+  } catch {
+    const sdk = /^#:sdk Aspire\.AppHost\.Sdk@(\S+)/m.exec(readFileSync(join(root, 'apphost.cs'), 'utf8'))?.[1];
+    if (!sdk) throw new Error('No `aspire` CLI on PATH and no Aspire.AppHost.Sdk version in apphost.cs.');
+    return ['dnx', '--yes', `aspire.cli@${sdk}`, '--'];
+  }
+}
+
 function loadManifest(path) {
   if (path) return { manifest: JSON.parse(readFileSync(path, 'utf8')), dir: dirname(resolve(path)) };
   const dir = mkdtempSync(join(tmpdir(), 'aspire-manifest-'));
   try {
-    const out = join(dir, 'manifest.json');
-    // AspireUseCliBundle=false: run the AppHost itself instead of handing off to `aspire run`, which would stop a
-    // running instance of this AppHost.
-    const args = ['run', '--file', 'apphost.cs', '-p:AspireUseCliBundle=false'];
-    execFileSync('dotnet', [...args, '--', '--publisher', 'manifest', '--output-path', out], {
+    // Aspire 17 runs file-based AppHosts only through its CLI. The publish-manifest step runs the AppHost in publish
+    // mode, which leaves a running instance of it alone.
+    const [command, ...prefix] = aspireCli();
+    execFileSync(command, [...prefix, 'do', 'publish-manifest', '--output-path', dir, '--nologo', '--non-interactive'], {
       cwd: root,
       stdio: ['ignore', 'ignore', 'inherit'],
     });
-    return { manifest: JSON.parse(readFileSync(out, 'utf8')), dir };
+    return { manifest: JSON.parse(readFileSync(join(dir, 'aspire-manifest.json'), 'utf8')), dir };
   } finally {
     rmSync(dir, { recursive: true, force: true }); // paths in the manifest only need to resolve, not exist
   }
