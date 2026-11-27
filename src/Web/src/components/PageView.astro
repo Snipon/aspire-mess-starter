@@ -2,6 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import ArticleView from './ArticleView.astro';
 import BlockList from './blocks/BlockList.astro';
+import PongGame from './PongGame.astro';
 import type { Page } from '../lib/api/client';
 import { cardImageUrl } from '../lib/image';
 import { siteUrl } from '../lib/site';
@@ -47,6 +48,8 @@ const structuredData = article && !noindex ? [articleJsonLd(page, article, siteU
           </header>
         )}
         <BlockList blocks={page.blocks} />
+        {/* The front page only (not its staff preview, which lives under /preview). */}
+        {Astro.url.pathname === '/' && <PongGame />}
       </>
     )
   }
