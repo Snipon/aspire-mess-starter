@@ -19,7 +19,8 @@ public interface IProductIndex
 
 /// <summary>Narrows a product search; <c>null</c> means any value.</summary>
 /// <param name="MinRating">Whole stars, 1–5.</param>
-public sealed record ProductFilters(string? Category = null, string? Brand = null, int? MinRating = null, bool? InStock = null);
+public sealed record ProductFilters(
+    string? Category = null, string? Brand = null, int? MinRating = null, bool? InStock = null, decimal? MaxPrice = null);
 
 /// <summary>Product orderings. Without a query, <see cref="Relevance"/> falls back to <see cref="Popular"/>.</summary>
 public enum ProductSort

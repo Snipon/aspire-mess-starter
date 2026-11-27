@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
@@ -37,12 +38,21 @@ public sealed class ChatTests
         Assert.Equal(expected, ChatAssistant.SearchTerms(question));
 
     [Theory]
-    [InlineData("What's the cheapest webcam with autofocus?", ProductSort.PriceAsc)]
-    [InlineData("Which is the least expensive dock?", ProductSort.PriceAsc)]
-    [InlineData("Show me your most expensive laptop", ProductSort.PriceDesc)]
-    [InlineData("Do you sell headphones?", ProductSort.Relevance)]
-    public void Price_words_sort_the_products(string question, ProductSort expected) =>
-        Assert.Equal(expected, ChatAssistant.PriceSort(question));
+    [InlineData("What's the cheapest webcam with autofocus?", "webcam autofocus", ProductSort.PriceAsc, null)]
+    [InlineData("Which is the least expensive dock?", "dock", ProductSort.PriceAsc, null)]
+    [InlineData("Show me your most expensive laptop", "laptop", ProductSort.PriceDesc, null)]
+    [InlineData("What are the best rated headphones?", "headphones", ProductSort.Rating, null)]
+    [InlineData("Top-rated webcam under $100?", "webcam", ProductSort.Rating, "100")]
+    [InlineData("A keyboard for less than 1,000.50 dollars", "keyboard", ProductSort.Relevance, "1000.50")]
+    [InlineData("Do you sell headphones?", "headphones", ProductSort.Relevance, null)]
+    public void Price_caps_and_sort_words_shape_the_product_search(string question, string terms, ProductSort sort, string? maxPrice)
+    {
+        var shop = ChatAssistant.ShopIntent(question);
+
+        Assert.Equal(terms, ChatAssistant.SearchTerms(shop.Remainder));
+        Assert.Equal(sort, shop.Sort);
+        Assert.Equal(maxPrice is null ? null : decimal.Parse(maxPrice, CultureInfo.InvariantCulture), shop.MaxPrice);
+    }
 
     [Fact]
     public async Task Retrieves_the_top_pages_and_products_for_the_question()
@@ -118,6 +128,14 @@ public sealed class ChatTests
         var prompt = ChatAssistant.BuildSystemPrompt(new ChatSources([], [Headphones with { Title = "Desk [v2] (new)" }]));
 
         Assert.Contains("- [Desk ⟦v2⟧ (new)](/shop/studio-headphones-sku-1) by Acme", prompt);
+    }
+
+    [Fact]
+    public void System_prompt_says_how_the_products_are_ordered()
+    {
+        Assert.Contains("Products:\n", ChatAssistant.BuildSystemPrompt(new ChatSources([], [Headphones])).ReplaceLineEndings("\n"));
+        Assert.Contains("Products, highest rated first, all at most 100:",
+            ChatAssistant.BuildSystemPrompt(new ChatSources([], [Headphones], null, ProductSort.Rating, 100m)));
     }
 
     [Fact]

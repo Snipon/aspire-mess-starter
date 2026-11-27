@@ -553,7 +553,8 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
   panel answers that the assistant is not available; the rest of the site works.
 - **Retrieval**: for the visitor's latest message the API (`src/Api/Chat/ChatAssistant.cs`) strips filler words
   ("do you sell headphones?" → `headphones`; every term must match a product, so price words like "cheapest" become a
-  price sort instead) and queries the content search (`ISearchIndex`) and the product index
+  price sort instead; "best rated" sorts by rating, and "under $100" / "less than 50 dollars" caps the price, with the
+  order and cap stated in the prompt) and queries the content search (`ISearchIndex`) and the product index
   (`IProductIndex`) for the top 5 each, through the ports, so it works with any search or commerce adapter. The
   hits (title, summary or brand, category, price, stock, rating, site path) go into the system prompt with the
   rules: answer only from them, link what it mentions by site path, say when it does not know. The hits are

@@ -103,15 +103,16 @@ public sealed partial class ChatAssistant(
     /// </summary>
     public async Task<ChatSources> RetrieveAsync(string question, CancellationToken ct)
     {
-        var query = SearchTerms(question);
+        var shop = ShopIntent(question);
+        var query = SearchTerms(shop.Remainder);
         var pages = SafeAsync("content search", async () =>
             (await search.SearchAsync(query, 1, MaxSources, new SearchFilters(), ct)).Hits);
         var items = products is null
             ? Task.FromResult<ProductSummary[]>([])
             : SafeAsync("product index", async () =>
-                (await products.SearchAsync(query, 1, MaxSources, new ProductFilters(), PriceSort(question), ct)).Items);
+                (await products.SearchAsync(query, 1, MaxSources, new ProductFilters(MaxPrice: shop.MaxPrice), shop.Sort, ct)).Items);
         var hits = await items;
-        return new ChatSources(await pages, hits, await SpecsAsync(hits));
+        return new ChatSources(await pages, hits, await SpecsAsync(hits), shop.Sort, shop.MaxPrice);
 
         // The index has no specs ("does it have noise cancelling?"); the product itself does. A failed lookup leaves that
         // product without specs.
@@ -148,13 +149,40 @@ public sealed partial class ChatAssistant(
         .. sources.Products.Select(p => new ChatSourceLink(p.Title, p.Path)),
     ];
 
-    /// <summary>"The cheapest …" lists the lowest prices first, "the most expensive …" the highest; otherwise relevance.</summary>
-    internal static ProductSort PriceSort(string question) => question.ToLowerInvariant() switch
+    /// <summary>
+    /// What a question asks of the product list ("the best rated webcam under $100": highest rating first, at most 100),
+    /// and the question without those phrases, so their words and numbers do not become search terms that no product
+    /// matches. "Cheapest" sorts by lowest price, "most expensive" by highest, "best rated" by rating.
+    /// </summary>
+    internal static (string Remainder, ProductSort Sort, decimal? MaxPrice) ShopIntent(string question)
     {
-        var q when CheapWords().IsMatch(q) => ProductSort.PriceAsc,
-        var q when DearWords().IsMatch(q) => ProductSort.PriceDesc,
-        _ => ProductSort.Relevance,
-    };
+        var rest = question.ToLowerInvariant();
+        decimal? maxPrice = null;
+        if (PriceCap().Match(rest) is { Success: true } cap
+            && decimal.TryParse(cap.Groups[1].Value.Replace(",", ""), NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
+        {
+            maxPrice = amount;
+            rest = rest.Remove(cap.Index, cap.Length);
+        }
+
+        foreach (var (words, sort) in SortWords)
+        {
+            if (words.Match(rest) is { Success: true } match)
+            {
+                return (rest.Remove(match.Index, match.Length), sort, maxPrice);
+            }
+        }
+
+        return (rest, ProductSort.Relevance, maxPrice);
+    }
+
+    // Checked in order: "least expensive" is cheap, not dear.
+    private static readonly (Regex Words, ProductSort Sort)[] SortWords =
+    [
+        (CheapWords(), ProductSort.PriceAsc),
+        (DearWords(), ProductSort.PriceDesc),
+        (RatedWords(), ProductSort.Rating),
+    ];
 
     /// <summary>The keywords of a question, for the search ports; the trimmed question when it has none.</summary>
     internal static string SearchTerms(string question)
@@ -212,7 +240,14 @@ public sealed partial class ChatAssistant(
             }
         }
 
-        prompt.AppendLine().AppendLine("Products:");
+        // Small models pick "the best rated" from the list themselves and get it wrong; say how it is ordered.
+        prompt.AppendLine().Append("Products").Append(sources.ProductSort switch
+        {
+            ProductSort.PriceAsc => ", lowest price first",
+            ProductSort.PriceDesc => ", highest price first",
+            ProductSort.Rating => ", highest rated first",
+            _ => "",
+        }).Append(sources.MaxPrice is { } max ? string.Create(CultureInfo.InvariantCulture, $", all at most {max}") : "").AppendLine(":");
         if (sources.Products.Length == 0)
         {
             prompt.AppendLine("(none match)");
@@ -272,7 +307,22 @@ public sealed partial class ChatAssistant(
 
     [GeneratedRegex(@"\b(most expensive|priciest|highest[- ]priced?|highest price)\b")]
     private static partial Regex DearWords();
+
+    [GeneratedRegex(@"\b((best|highest|top)[- ]?(rated|reviewed)|highest rating|best reviews?)\b")]
+    private static partial Regex RatedWords();
+
+    // "under $100", "below 1,000 dollars", "for less than 49.99", "up to $250", "at most 80 usd".
+    [GeneratedRegex(@"\b(?:for\s+)?(?:under|below|less than|cheaper than|up to|at most|no more than|max(?:imum)?)\s*\$?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:\$|dollars?|usd|bucks)?")]
+    private static partial Regex PriceCap();
 }
 
-/// <summary>What the answer may draw on: matching pages, matching products and those products' specs by SKU.</summary>
-public sealed record ChatSources(SearchHit[] Pages, ProductSummary[] Products, IReadOnlyDictionary<string, ProductSpec[]>? Specs = null);
+/// <summary>
+/// What the answer may draw on: matching pages, matching products (in <see cref="ProductSort"/> order, within
+/// <see cref="MaxPrice"/>) and those products' specs by SKU.
+/// </summary>
+public sealed record ChatSources(
+    SearchHit[] Pages,
+    ProductSummary[] Products,
+    IReadOnlyDictionary<string, ProductSpec[]>? Specs = null,
+    ProductSort ProductSort = ProductSort.Relevance,
+    decimal? MaxPrice = null);
