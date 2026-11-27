@@ -28,7 +28,8 @@ public record StaffIdentity(string Subject, string? Email, string? GivenName, st
 /// The token's roles decide the Administrators role on every sign-in: added with <see cref="StaffAuthenticationDefaults.AdminRole"/>,
 /// removed without it. Other roles (the realm's "editor" edits CMS content) give no admin access: such staff are signed
 /// in as registered customers, which the admin refuses. The install's admin (NOP_ADMIN_EMAIL), which signs in with a
-/// password and has no record, is never changed.
+/// password and has no record, is never changed. Staff customers have no password login (see
+/// <see cref="StaffCustomerRegistrationService"/>), so this sync runs on every sign-in they have.
 /// </para>
 /// </summary>
 public partial class StaffAccounts(
@@ -103,7 +104,8 @@ public partial class StaffAccounts(
         customer.FirstName = identity.GivenName;
         customer.LastName = identity.FamilyName;
         var store = await storeContext.GetCurrentStoreAsync();
-        // A random password nobody knows: nopCommerce expects one, and its password login must never work for it.
+        // A random password nobody knows: nopCommerce expects one. A password set later (recovery, admin) does not sign
+        // a staff customer in either: StaffCustomerRegistrationService refuses every sign-in but the plugin's callback.
         var result = await customerRegistrationService.RegisterCustomerAsync(new CustomerRegistrationRequest(customer,
             email, email, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), PasswordFormat.Hashed, store.Id));
         if (!result.Success)

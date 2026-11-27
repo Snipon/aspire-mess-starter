@@ -17,6 +17,9 @@ public static class StaffAuthenticationDefaults
     /// <summary>Authentication property: where a failed sign-in at the provider returns to (the login page).</summary>
     public const string ErrorCallback = "ErrorCallback";
 
+    /// <summary>HttpContext item the plugin's callback sets: the only request that may sign in a staff customer.</summary>
+    public const string StaffSignInItem = "ExternalAuth.Staff.SignIn";
+
     public const string LoginRoute = "Plugin.ExternalAuth.Staff.Login";
 
     public const string LoginCallbackRoute = "Plugin.ExternalAuth.Staff.LoginCallback";

@@ -468,6 +468,9 @@ Aspire's dev certificate CA (`/usr/lib/ssl/aspire`) to the container's CA bundle
   customer gets the token's `email` only when no other customer has it, otherwise `staff-<sub>@staff.invalid`. Locally
   the realm's `admin` has the same email as the nopCommerce admin, so its customer is `staff-<sub>@staff.invalid`.
   Names come from the token on the first sign-in only.
+- **No password login for staff**: nopCommerce signs a staff customer in only through the plugin's callback; its
+  other sign-ins (email and password, the link of a password recovery mail, a password change) are refused with a
+  message on the login page, so a password from recovery or set by an admin never bypasses the provider or its roles.
 - **Roles**: the token's `roles` claim decides on every sign-in: `admin` adds nopCommerce's Administrators role, its
   absence removes it. `editor` (CMS content) gives no admin access: editors are signed in as registered customers,
   which the admin refuses. Role changes at the provider apply at the next sign-in; to lock someone out at once, also

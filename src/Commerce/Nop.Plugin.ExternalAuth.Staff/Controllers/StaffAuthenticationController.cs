@@ -70,6 +70,8 @@ public class StaffAuthenticationController(
             return await FailAsync(error!, returnUrl);
         }
 
+        // StaffCustomerRegistrationService signs in staff customers only here.
+        HttpContext.Items[StaffAuthenticationDefaults.StaffSignInItem] = true;
         return await customerRegistrationService.SignInCustomerAsync(customer, returnUrl ?? string.Empty);
     }
 
