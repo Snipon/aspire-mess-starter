@@ -57,9 +57,9 @@ var meilisearch = builder.AddMeilisearch("meilisearch")
 
 // Local LLM for the website's chat: Ollama runs natively on the host (`brew install ollama`), not in a container, so it
 // uses the Mac's GPU (Docker and Podman on macOS have no GPU passthrough). The AppHost runs `ollama serve` on a port it
-// picks and `ollama pull` for the model (about 2 GB, kept in ~/.ollama, so later starts skip the download). The API does
+// picks and `ollama pull` for the model (about 5 GB, kept in ~/.ollama, so later starts skip the download). The API does
 // not wait for either: without Ollama or the model the chat says it is not available, and the rest of the site runs.
-const string ChatModel = "llama3.2:3b";
+const string ChatModel = "qwen2.5:7b";
 var ollama = builder.AddExecutable("ollama", "ollama", ".", "serve")
     .WithHttpEndpoint(name: "http")
     .WithHttpHealthCheck("/");

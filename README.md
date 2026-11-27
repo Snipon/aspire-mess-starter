@@ -545,9 +545,9 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
 - **Model**: [Ollama](https://ollama.com) runs natively on the host, not in a container, so on a Mac it uses the GPU
   (Metal); containers on macOS have no GPU passthrough. Install it once with `brew install ollama` (or the app from
   ollama.com). The AppHost runs `ollama serve` as the `ollama` resource on a port it picks (so it does not clash with
-  an Ollama app already running on 11434) and passes the API the `chat` connection string for **`llama3.2:3b`**.
+  an Ollama app already running on 11434) and passes the API the `chat` connection string for **`qwen2.5:7b`**.
   Expect an answer in a few seconds on Apple silicon.
-- **First start**: the `ollama-pull` resource runs `ollama pull` for the model (about 2 GB, into `~/.ollama`, shared
+- **First start**: the `ollama-pull` resource runs `ollama pull` for the model (about 5 GB, into `~/.ollama`, shared
   with any other Ollama use on the machine); later starts find it there and finish at once. The API does not wait for
   it: until the model is there (or without Ollama installed), the status page shows **Chat** as degraded and the
   panel answers that the assistant is not available; the rest of the site works.
@@ -576,7 +576,7 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
   only fairness between browsers; the API's concurrency limit above is what bounds the load on the model.
 
 **Change the model**: set `ChatModel` in `apphost.cs` to any tag from the [Ollama library](https://ollama.com/library),
-for example `qwen2.5:7b` or `llama3.1:8b` (about 5 GB) for better answers, and restart the AppHost; `ollama-pull`
+for example `llama3.2:3b` (about 2 GB, faster but less accurate) or `llama3.1:8b`, and restart the AppHost; `ollama-pull`
 fetches it on start. Old models stay in `~/.ollama` until removed with `ollama rm <model>`.
 
 ## Adapters: how the API stays CMS/search-engine neutral
