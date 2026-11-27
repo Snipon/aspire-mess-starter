@@ -15,5 +15,14 @@ public enum ChatTurnRole
     [JsonStringEnumMemberName("assistant")] Assistant,
 }
 
-/// <summary>A piece of the streamed answer (Markdown); the answer is the concatenation of all pieces.</summary>
-public sealed record ChatDelta(string Text);
+/// <summary>
+/// A piece of the streamed answer (Markdown); the answer is the concatenation of all pieces. The first event
+/// (<c>sources</c>) has no text and lists the pages and products the answer may name, so a client can link the ones the
+/// model mentions without a link.
+/// </summary>
+public sealed record ChatDelta(
+    string Text,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatSourceLink[]? Sources = null);
+
+/// <summary>A page or product the answer may name, and its site path.</summary>
+public sealed record ChatSourceLink(string Title, string Path);

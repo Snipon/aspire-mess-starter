@@ -11,6 +11,7 @@ public static class ChatEndpoints
 {
     /// <summary>Event type of the last event when the answer broke off (the model is down or still downloading).</summary>
     public const string ErrorEvent = "error";
+    public const string SourcesEvent = "sources";
 
     /// <summary>
     /// Maps the site assistant. Always mapped, so the contract is documented; without a configured chat model
@@ -25,7 +26,9 @@ public static class ChatEndpoints
             .WithDescription($"Answers the last (`user`) message of the conversation with the local chat model, from the site's " +
                 $"pages and products matching it (content search and product index); answers link them by site path. At most " +
                 $"{ChatAssistant.MaxMessages} messages of up to {ChatAssistant.MaxMessageLength} characters each. Streams " +
-                $"`text/event-stream`: `message` events carry pieces of the Markdown answer, and an `{ErrorEvent}` event (with a " +
+                $"`text/event-stream`: a first `{SourcesEvent}` event lists the pages and products the answer may name (`sources`: " +
+                $"title and path, for linking mentions the model left unlinked), `message` events carry pieces of the Markdown " +
+                $"answer, and an `{ErrorEvent}` event (with a " +
                 $"message for the visitor) ends an answer that broke off. 503 when no chat model is configured, 429 when too " +
                 $"many answers are being generated. Never cached.")
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
@@ -54,17 +57,19 @@ public static class ChatEndpoints
             return TypedResults.BadRequest(Problems.BadRequest(error));
         }
 
-        return TypedResults.ServerSentEvents(Events(assistant.AnswerAsync(request, ct), logger, ct));
+        return TypedResults.ServerSentEvents(Events(assistant, request, logger, ct));
     }
 
     /// <summary>
-    /// The answer as events. The status is already sent when the model fails, so a failure ends the stream with an
-    /// error event instead; its details stay in the log.
+    /// The sources, then the answer as events. The status is already sent when the model fails, so a failure ends the
+    /// stream with an error event instead; its details stay in the log.
     /// </summary>
     private static async IAsyncEnumerable<SseItem<ChatDelta>> Events(
-        IAsyncEnumerable<string> answer, ILogger logger, [EnumeratorCancellation] CancellationToken ct)
+        ChatAssistant assistant, ChatRequest request, ILogger logger, [EnumeratorCancellation] CancellationToken ct)
     {
-        await using var pieces = answer.GetAsyncEnumerator(ct);
+        var sources = await assistant.RetrieveAsync(request.Messages[^1].Content, ct);
+        yield return new SseItem<ChatDelta>(new ChatDelta("", ChatAssistant.Links(sources)), SourcesEvent);
+        await using var pieces = assistant.AnswerAsync(request, sources, ct).GetAsyncEnumerator(ct);
         while (true)
         {
             bool more, failed = false;

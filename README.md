@@ -560,15 +560,18 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
   are replaced so an editor's or a catalog's text cannot close the block. Temperature 0.2, at
   most 512 tokens per answer.
 - **API**: `POST /api/chat` with `{ "messages": [{ "role": "user" | "assistant", "content": "..." }] }`, streamed
-  back as `text/event-stream` (`no-store`): `data: {"text":"..."}` pieces of Markdown, and an `event: error` when the
-  model fails mid-answer. 400 for more than 20 messages, a message over 2000 characters or a conversation that does
+  back as `text/event-stream` (`no-store`): first an `event: sources` with the pages and products retrieved for the
+  question (`{"text":"","sources":[{"title":"...","path":"/shop/..."}]}`), then `data: {"text":"..."}` pieces of
+  Markdown, and an `event: error` when the model fails mid-answer. 400 for more than 20 messages, a message over 2000 characters or a conversation that does
   not end with the visitor's message; 429 beyond 2 answers at a time plus 4 queued (`Chat:MaxConcurrentAnswers`,
   `Chat:MaxQueuedAnswers`); 503 when no model is configured. Without `ConnectionStrings__chat` (Azure) the chat is
   off and the API starts as usual, so Terraform needs nothing.
 - **Web**: `ChatWidget.astro` (in `Layout.astro`, rendered only with `CHAT_ENABLED=true`, which the AppHost sets) is
   a modal dialog: focus moves into it and back to the button, Escape closes it, an `aria-live` region announces the
   finished answer rather than every streamed piece, and its motion is off under `prefers-reduced-motion`. Answers
-  render from a Markdown subset (`lib/chat.ts`) with `textContent`, and links only to site paths. The conversation is
+  render from a Markdown subset (`lib/chat.ts`) with `textContent`, and links only to site paths. Models often name a
+  product without linking it, so `linkSources` links every source title the answer names (whole words, longest
+  first, never inside an existing link or code) and the answer is stored linked. The conversation is
   kept in `sessionStorage` for the tab. The browser posts to the web's `/api/chat`, which refuses bodies over 64 KB,
   allows 10 questions per minute per visitor and streams the API's answer through. Behind Aspire's proxy every
   visitor has the same client address, so a visitor is a sealed random id in an `httpOnly` cookie (`chat_visitor`)

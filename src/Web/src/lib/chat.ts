@@ -104,6 +104,38 @@ export function parseInline(text: string): Inline[] {
   return parts;
 }
 
+/** A page or product the answer may name (the API's `sources` event). */
+export type SourceLink = { title: string; path: string };
+
+// Existing links and inline code are left alone; only the text between them gets links.
+const LINKED = /\[[^\]]+\]\([^)\s]+\)|`[^`]+`/g;
+
+/**
+ * Links the source titles the model named without a link ("The Juniper Studio 300 costs…"), longest title first so
+ * "Acme Pro 14 Max" wins over "Acme Pro 14". Whole words only, exact case; titles with brackets are skipped, since they
+ * cannot be link text. Paths go through `sitePath` again when the result is parsed.
+ */
+export function linkSources(markdown: string, sources: SourceLink[]): string {
+  const byTitle = new Map(
+    sources.filter((s) => s.title.trim() && !/[[\]]/.test(s.title) && sitePath(s.path)).map((s) => [s.title.trim(), s.path]),
+  );
+  if (byTitle.size === 0) return markdown;
+  const escape = (title: string) => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const titles = new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${[...byTitle.keys()].sort((a, b) => b.length - a.length).map(escape).join('|')})(?![\\p{L}\\p{N}])`,
+    'gu',
+  );
+  const link = (text: string) => text.replace(titles, (title) => `[${title}](${byTitle.get(title)})`);
+
+  let result = '';
+  let index = 0;
+  for (const m of markdown.matchAll(LINKED)) {
+    result += link(markdown.slice(index, m.index)) + m[0];
+    index = m.index + m[0].length;
+  }
+  return result + link(markdown.slice(index));
+}
+
 /** The text of parsed Markdown, for screen reader announcements. */
 export function plainText(blocks: Block[]): string {
   const inline = (parts: Inline[]): string => parts.map((p) => ('content' in p ? inline(p.content) : p.text)).join('');

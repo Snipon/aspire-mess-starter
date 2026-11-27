@@ -101,7 +101,7 @@ import { InputVariants } from '@/components/starwind/input';
 </site-chat>
 
 <script>
-  import { parseMarkdown, plainText, takeEvents, type Inline, type Turn } from '@/lib/chat';
+  import { linkSources, parseMarkdown, plainText, takeEvents, type Inline, type SourceLink, type Turn } from '@/lib/chat';
 
   const STORAGE_KEY = 'site-chat';
   // The API's limits: the latest messages are sent, each cut to the maximum length.
@@ -292,6 +292,7 @@ import { InputVariants } from '@/components/starwind/input';
       this.setBusy(true);
       this.status.textContent = 'The assistant is answering…';
       let answer = '';
+      let sources: SourceLink[] = [];
       let error = '';
       try {
         const messages = this.turns.slice(-MAX_MESSAGES).map((t) => ({ role: t.role, content: t.content.slice(0, MAX_LENGTH) }));
@@ -312,13 +313,15 @@ import { InputVariants } from '@/components/starwind/input';
             const { events, rest } = takeEvents(buffer + value);
             buffer = rest;
             for (const { event, data } of events) {
-              const text = (JSON.parse(data) as { text?: string }).text ?? '';
-              if (event === 'error') error = text || FAILED;
+              const delta = JSON.parse(data) as { text?: string; sources?: SourceLink[] };
+              const text = delta.text ?? '';
+              if (event === 'sources') sources = delta.sources ?? [];
+              else if (event === 'error') error = text || FAILED;
               else answer += text;
             }
             if (answer) {
               reply.typing(false);
-              reply.render(answer);
+              reply.render(linkSources(answer, sources));
               this.scrollToEnd();
             }
           }
@@ -333,6 +336,7 @@ import { InputVariants } from '@/components/starwind/input';
       if (!reply.element.isConnected) return; // the conversation was cleared meanwhile
       reply.typing(false);
       if (answer) {
+        answer = linkSources(answer, sources); // stored linked: a reload has no sources but shows the same links
         this.turns.push({ role: 'assistant', content: answer });
         saveTurns(this.turns);
       } else {

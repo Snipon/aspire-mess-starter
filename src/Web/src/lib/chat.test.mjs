@@ -1,7 +1,7 @@
 // node --test (npm test): Node strips the TypeScript types of the imported module.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseMarkdown, plainText, sitePath, takeEvents } from './chat.ts';
+import { linkSources, parseMarkdown, plainText, sitePath, takeEvents } from './chat.ts';
 
 test('complete events are taken, the incomplete tail is kept', () => {
   const { events, rest } = takeEvents('data: {"text":"Hel"}\n\nevent: error\ndata: {"text":"x"}\n\ndata: {"te');
@@ -66,4 +66,27 @@ test('links inside strong text stay links', () => {
 
 test('plain text drops the marks', () => {
   assert.equal(plainText(parseMarkdown('See **[Studio](/shop/studio)**\n\n- a\n- b')), 'See Studio\na\nb');
+});
+
+test('source titles the model named without a link get their link', () => {
+  const sources = [
+    { title: 'Acme Pro 14', path: '/shop/acme-pro-14-dg00001' },
+    { title: 'Acme Pro 14 Max', path: '/shop/acme-pro-14-max-dg00002' },
+    { title: 'Caching at Scale', path: '/articles/caching-at-scale' },
+  ];
+  assert.equal(
+    linkSources('The **Acme Pro 14 Max** beats the Acme Pro 14; see Caching at Scale.', sources),
+    'The **[Acme Pro 14 Max](/shop/acme-pro-14-max-dg00002)** beats the [Acme Pro 14](/shop/acme-pro-14-dg00001); see [Caching at Scale](/articles/caching-at-scale).',
+  );
+});
+
+test('existing links, code, partial words and unsafe sources are left alone', () => {
+  const sources = [
+    { title: 'Acme Pro 14', path: '/shop/acme-pro-14-dg00001' },
+    { title: 'Evil', path: 'https://evil.test/' },
+    { title: 'Desk [v2]', path: '/shop/desk' },
+  ];
+  const text = 'Already [Acme Pro 14](/shop/acme-pro-14-dg00001), `Acme Pro 14`, Acme Pro 140, Evil and Desk [v2].';
+  assert.equal(linkSources(text, sources), text);
+  assert.equal(linkSources('Acme Pro 14', []), 'Acme Pro 14');
 });

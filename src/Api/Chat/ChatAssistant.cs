@@ -78,10 +78,12 @@ public sealed partial class ChatAssistant(
         return messages[^1].Role == ChatTurnRole.User ? null : "The last message must be the visitor's ('user').";
     }
 
-    /// <summary>Streams the answer to a valid (<see cref="Validate"/>) conversation as Markdown pieces.</summary>
-    public async IAsyncEnumerable<string> AnswerAsync(ChatRequest request, [EnumeratorCancellation] CancellationToken ct)
+    /// <summary>
+    /// Streams the answer to a valid (<see cref="Validate"/>) conversation as Markdown pieces, grounded in the
+    /// <paramref name="sources"/> retrieved for its latest question (<see cref="RetrieveAsync"/>).
+    /// </summary>
+    public async IAsyncEnumerable<string> AnswerAsync(ChatRequest request, ChatSources sources, [EnumeratorCancellation] CancellationToken ct)
     {
-        var sources = await RetrieveAsync(request.Messages[^1].Content, ct);
         await foreach (var update in chat.GetStreamingResponseAsync(BuildMessages(request.Messages, sources), Options, ct))
         {
             if (!string.IsNullOrEmpty(update.Text))
@@ -135,6 +137,13 @@ public sealed partial class ChatAssistant(
         }
     }
 
+    /// <summary>The pages and products of the sources with their paths, for clients to link what the answer names.</summary>
+    public static ChatSourceLink[] Links(ChatSources sources) =>
+    [
+        .. sources.Pages.Select(p => new ChatSourceLink(p.Title, p.Path)),
+        .. sources.Products.Select(p => new ChatSourceLink(p.Title, p.Path)),
+    ];
+
     /// <summary>The keywords of a question, for the search ports; the trimmed question when it has none.</summary>
     internal static string SearchTerms(string question)
     {
@@ -163,8 +172,10 @@ public sealed partial class ChatAssistant(
             Rules:
             - If the sources do not answer the question, say that you don't know and suggest the site search or the shop
               (/shop). Never invent pages, products, prices, stock or facts.
-            - Link every page or product you mention as a Markdown link to its path from the sources, e.g.
-              [Title](/shop/example). Use only paths listed in the sources; never link other sites.
+            - Every page and product in the sources starts with its Markdown link, e.g. [Title](/shop/example). Whenever
+              you name a page or product, write its name as that link, copied exactly: "The [Acme Pro 14](/shop/acme-pro-14-dg00001)
+              costs 999.00 USD", never just "The Acme Pro 14 costs 999.00 USD". Never write a bare path, and never link
+              anything that is not in the sources.
             - Answer in the visitor's language, briefly: a few sentences or a short list. Plain Markdown only: no headings,
               tables, images or HTML.
             - Prices and stock are from the catalog index and may lag slightly; the product page has the live values.
@@ -181,8 +192,7 @@ public sealed partial class ChatAssistant(
 
         foreach (var page in sources.Pages)
         {
-            prompt.Append("- ").Append(OneLine(page.Title)).Append(" (").Append(OneLine(page.ContentType)).Append("): ")
-                .AppendLine(OneLine(page.Path));
+            prompt.Append("- ").Append(Link(page.Title, page.Path)).Append(" (").Append(OneLine(page.ContentType)).AppendLine(")");
             if (Excerpt(page.Summary) is { } summary)
             {
                 prompt.Append("  ").AppendLine(summary);
@@ -197,8 +207,8 @@ public sealed partial class ChatAssistant(
 
         foreach (var p in sources.Products)
         {
-            prompt.Append("- ").Append(OneLine(p.Title)).Append(" by ").Append(OneLine(p.Brand)).Append(" (")
-                .Append(OneLine(p.Category)).Append("): ").AppendLine(OneLine(p.Path))
+            prompt.Append("- ").Append(Link(p.Title, p.Path)).Append(" by ").Append(OneLine(p.Brand)).Append(" (")
+                .Append(OneLine(p.Category)).AppendLine(")")
                 .Append("  ").Append(p.Price.Amount.ToString("0.00", CultureInfo.InvariantCulture)).Append(' ')
                 .Append(OneLine(p.Price.Currency)).Append(", ").Append(p.InStock ? "in stock" : "out of stock");
             if (p.ReviewCount > 0)
@@ -228,6 +238,11 @@ public sealed partial class ChatAssistant(
         var line = OneLine(text);
         return line.Length <= MaxSummaryLength ? line : line[..MaxSummaryLength].TrimEnd() + "…";
     }
+
+    // A ready-made Markdown link for the model to copy; brackets and parentheses in the text are swapped for look-alikes
+    // so a title cannot end the link early.
+    private static string Link(string? title, string? path) =>
+        $"[{OneLine(title).Replace('[', '⟦').Replace(']', '⟧')}]({OneLine(path).Replace("(", "%28").Replace(")", "%29").Replace(" ", "%20")})";
 
     // Source text on one line, with angle brackets swapped for look-alikes so it cannot close or fake the <sources> block.
     private static string OneLine(string? text) =>

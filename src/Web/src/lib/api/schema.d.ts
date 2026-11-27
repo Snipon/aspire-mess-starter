@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * Ask the site assistant
-         * @description Answers the last (`user`) message of the conversation with the local chat model, from the site's pages and products matching it (content search and product index); answers link them by site path. At most 20 messages of up to 2000 characters each. Streams `text/event-stream`: `message` events carry pieces of the Markdown answer, and an `error` event (with a message for the visitor) ends an answer that broke off. 503 when no chat model is configured, 429 when too many answers are being generated. Never cached.
+         * @description Answers the last (`user`) message of the conversation with the local chat model, from the site's pages and products matching it (content search and product index); answers link them by site path. At most 20 messages of up to 2000 characters each. Streams `text/event-stream`: a first `sources` event lists the pages and products the answer may name (`sources`: title and path, for linking mentions the model left unlinked), `message` events carry pieces of the Markdown answer, and an `error` event (with a message for the visitor) ends an answer that broke off. 503 when no chat model is configured, 429 when too many answers are being generated. Never cached.
          */
         post: operations["Chat"];
         delete?: never;
@@ -534,9 +534,14 @@ export interface components {
         };
         ChatDelta: {
             text: string;
+            sources?: null | components["schemas"]["ChatSourceLink"][];
         };
         ChatRequest: {
             messages: components["schemas"]["ChatTurn"][];
+        };
+        ChatSourceLink: {
+            title: string;
+            path: string;
         };
         ChatTurn: {
             role: components["schemas"]["ChatTurnRole"];

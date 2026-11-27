@@ -66,9 +66,9 @@ public sealed class ChatTests
     {
         var prompt = ChatAssistant.BuildSystemPrompt(new ChatSources([Page], [Headphones]));
 
-        Assert.Contains("- Caching at the edge (article): /articles/caching", prompt);
+        Assert.Contains("- [Caching at the edge](/articles/caching) (article)", prompt);
         Assert.Contains("  How the site caches pages.", prompt);
-        Assert.Contains("- Studio Headphones by Acme (Audio): /shop/studio-headphones-sku-1", prompt);
+        Assert.Contains("- [Studio Headphones](/shop/studio-headphones-sku-1) by Acme (Audio)", prompt);
         Assert.Contains("  149.50 EUR, in stock, rated 4.4/5 by 12 reviews", prompt);
         Assert.Contains("using only the sources below", prompt);
         Assert.Contains("say that you don't know", prompt);
@@ -101,6 +101,14 @@ public sealed class ChatTests
         var prompt = ChatAssistant.BuildSystemPrompt(new ChatSources([], [Headphones], specs));
 
         Assert.Contains("  Specs: Noise cancelling: None; Battery life: 40 h", prompt);
+    }
+
+    [Fact]
+    public void Source_links_survive_brackets_in_titles()
+    {
+        var prompt = ChatAssistant.BuildSystemPrompt(new ChatSources([], [Headphones with { Title = "Desk [v2] (new)" }]));
+
+        Assert.Contains("- [Desk ⟦v2⟧ (new)](/shop/studio-headphones-sku-1) by Acme", prompt);
     }
 
     [Fact]
@@ -160,8 +168,9 @@ public sealed class ChatTests
         var request = new ChatRequest([new(ChatTurnRole.User, "Caching?"), new(ChatTurnRole.Assistant, "See the article."),
             new(ChatTurnRole.User, "Do you sell headphones?")]);
 
+        var sources = await assistant.RetrieveAsync(request.Messages[^1].Content, Ct);
         var pieces = new List<string>();
-        await foreach (var piece in assistant.AnswerAsync(request, Ct)) pieces.Add(piece);
+        await foreach (var piece in assistant.AnswerAsync(request, sources, Ct)) pieces.Add(piece);
 
         Assert.Equal(["Try the ", "[Studio Headphones](/shop/studio-headphones-sku-1)."], pieces);
         Assert.Equal("headphones", search.Queries.Single().Query);
@@ -221,6 +230,8 @@ public sealed class ChatTests
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
         Assert.True(response.Headers.CacheControl!.NoStore);
         var events = await response.Content.ReadAsStringAsync(Ct);
+        Assert.StartsWith("event: sources\n", events); // first, so the client can link mentions while the answer streams
+        Assert.Contains("""{"title":"Studio Headphones","path":"/shop/studio-headphones-sku-1"}""", events);
         Assert.Contains("""data: {"text":"Hello"}""", events);
         Assert.Contains("""data: {"text":" there\nfriend"}""", events);
         Assert.DoesNotContain("event: error", events);
