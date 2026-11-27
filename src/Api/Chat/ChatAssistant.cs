@@ -11,11 +11,16 @@ namespace Api.Chat;
 
 /// <summary>
 /// Answers visitors' questions with the chat model, grounded in the site itself: the latest question is looked up in
-/// the content search and the product index (through the ports, so any adapter works) and the hits go into the system
-/// prompt, with the instruction to answer from them only and link what it mentions.
+/// the content search and the product index (through the ports, so any adapter works), the product hits' specs come from
+/// the commerce source, and all of it goes into the system prompt, with the instruction to answer from it only and link
+/// what it mentions.
 /// </summary>
 public sealed partial class ChatAssistant(
-    IChatClient chat, ISearchIndex search, ILogger<ChatAssistant> logger, IProductIndex? products = null)
+    IChatClient chat,
+    ISearchIndex search,
+    ILogger<ChatAssistant> logger,
+    IProductIndex? products = null,
+    ICommerceSource? commerce = null)
 {
     public const int MaxMessages = 20;
     public const int MaxMessageLength = 2000;
@@ -99,7 +104,22 @@ public sealed partial class ChatAssistant(
             ? Task.FromResult<ProductSummary[]>([])
             : SafeAsync("product index", async () =>
                 (await products.SearchAsync(query, 1, MaxSources, new ProductFilters(), ProductSort.Relevance, ct)).Items);
-        return new ChatSources(await pages, await items);
+        var hits = await items;
+        return new ChatSources(await pages, hits, await SpecsAsync(hits));
+
+        // The index has no specs ("does it have noise cancelling?"); the product itself does. A failed lookup leaves that
+        // product without specs.
+        async Task<Dictionary<string, ProductSpec[]>> SpecsAsync(ProductSummary[] hits)
+        {
+            if (commerce is null || hits.Length == 0)
+            {
+                return [];
+            }
+
+            var loaded = await Task.WhenAll(hits.Select(async hit => (hit.Sku, Specs: (await SafeAsync("commerce source", async () =>
+                (await commerce.GetProductBySkuAsync(hit.Sku, ct))?.Specs ?? [])))));
+            return loaded.Where(p => p.Specs.Length > 0).ToDictionary(p => p.Sku, p => p.Specs);
+        }
 
         async Task<T[]> SafeAsync<T>(string what, Func<Task<T[]>> load)
         {
@@ -188,6 +208,11 @@ public sealed partial class ChatAssistant(
             }
 
             prompt.AppendLine();
+            if (sources.Specs?.GetValueOrDefault(p.Sku) is { Length: > 0 } specs)
+            {
+                prompt.Append("  Specs: ").AppendJoin("; ", specs.Select(s =>
+                    $"{OneLine(s.Label)}: {OneLine(s.Value)}{(string.IsNullOrWhiteSpace(s.Unit) ? "" : " " + OneLine(s.Unit))}")).AppendLine();
+            }
         }
 
         return prompt.AppendLine("</sources>").ToString();
@@ -215,5 +240,5 @@ public sealed partial class ChatAssistant(
     private static partial Regex Whitespace();
 }
 
-/// <summary>What the answer may draw on.</summary>
-public sealed record ChatSources(SearchHit[] Pages, ProductSummary[] Products);
+/// <summary>What the answer may draw on: matching pages, matching products and those products' specs by SKU.</summary>
+public sealed record ChatSources(SearchHit[] Pages, ProductSummary[] Products, IReadOnlyDictionary<string, ProductSpec[]>? Specs = null);

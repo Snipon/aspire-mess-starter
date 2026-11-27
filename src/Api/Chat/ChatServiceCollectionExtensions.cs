@@ -50,7 +50,7 @@ public static class ChatServiceCollectionExtensions
         // Degraded, not Unhealthy: the status page shows it, /health stays 200 and the rest of the site is unaffected.
         builder.Services.AddHealthChecks()
             .AddCheck<ChatHealthCheck>(ConnectionName, HealthStatus.Degraded, [StatusReporter.DependencyTag], StatusReporter.CheckTimeout);
-        builder.Services.AddSingleton<ChatAssistant>();
+        builder.Services.AddScoped<ChatAssistant>(); // scoped: the commerce source is a typed HttpClient
         return builder;
     }
 }

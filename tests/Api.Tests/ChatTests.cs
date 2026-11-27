@@ -76,6 +76,34 @@ public sealed class ChatTests
     }
 
     [Fact]
+    public async Task Fetches_the_specs_of_the_product_hits_from_the_commerce_source()
+    {
+        var other = Headphones with { Sku = "SKU-2" };
+        var commerce = new FakeCommerce(new() { ["SKU-1"] = [new("Noise cancelling", "Hybrid ANC", null)] }) { Failing = "SKU-2" };
+        var assistant = new ChatAssistant(new FakeChat(), new FakeSearch([Page]), NullLogger<ChatAssistant>.Instance,
+            new FakeProducts([Headphones, other]), commerce);
+
+        var sources = await assistant.RetrieveAsync("headphones", Ct);
+
+        Assert.Equal([Headphones, other], sources.Products); // a failed lookup only loses that product's specs
+        Assert.Equal("Hybrid ANC", Assert.Single(sources.Specs!["SKU-1"]).Value);
+        Assert.False(sources.Specs.ContainsKey("SKU-2"));
+    }
+
+    [Fact]
+    public void System_prompt_lists_a_products_specs()
+    {
+        var specs = new Dictionary<string, ProductSpec[]>
+        {
+            ["SKU-1"] = [new("Noise cancelling", "None", null), new("Battery life", "40", "h")],
+        };
+
+        var prompt = ChatAssistant.BuildSystemPrompt(new ChatSources([], [Headphones], specs));
+
+        Assert.Contains("  Specs: Noise cancelling: None; Battery life: 40 h", prompt);
+    }
+
+    [Fact]
     public void System_prompt_says_when_nothing_matches()
     {
         var prompt = ChatAssistant.BuildSystemPrompt(new ChatSources([], []));
@@ -326,5 +354,40 @@ public sealed class ChatTests
         public Task<int> ReplaceAllAsync(IAsyncEnumerable<Product> products, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<long> CountAsync(CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private sealed class FakeCommerce(Dictionary<string, ProductSpec[]> specs) : ICommerceSource
+    {
+        public string? Failing { get; init; }
+
+        public Task<Product?> GetProductBySkuAsync(string sku, CancellationToken ct) => sku == Failing
+            ? throw new HttpRequestException("commerce is down")
+            : Task.FromResult<Product?>(new Product(sku, sku.ToLowerInvariant(), "/shop/" + sku.ToLowerInvariant(), sku, "", null, "", "",
+                null, new Money(1, "USD"), 1, specs.GetValueOrDefault(sku, []), new ProductStats(0, 0, 0, 0), null, null, null,
+                DateTimeOffset.UnixEpoch));
+
+        public Task<Product?> GetProductAsync(string slug, CancellationToken ct) => throw new NotSupportedException();
+
+        public IAsyncEnumerable<Product> GetAllProductsAsync(CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<CreatedCart> CreateCartAsync(CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<CommerceResult<Cart>> GetCartAsync(string cartId, string token, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<CommerceResult<Cart>> AddItemAsync(string cartId, string token, string sku, int quantity, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<CommerceResult<Cart>> UpdateItemAsync(string cartId, string token, string itemId, int quantity, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<CommerceResult<Cart>> RemoveItemAsync(string cartId, string token, string itemId, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<CommerceResult<OrderReceipt>> CheckoutAsync(
+            string cartId, string token, CheckoutRequest request, CustomerIdentity? customer, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<OrderPage> GetOrdersAsync(CustomerIdentity customer, int page, int pageSize, CancellationToken ct) =>
+            throw new NotSupportedException();
     }
 }
