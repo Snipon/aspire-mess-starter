@@ -551,12 +551,18 @@ Every page has a chat button (bottom right) that opens a panel where visitors as
   with any other Ollama use on the machine); later starts find it there and finish at once. The API does not wait for
   it: until the model is there (or without Ollama installed), the status page shows **Chat** as degraded and the
   panel answers that the assistant is not available; the rest of the site works.
-- **Retrieval**: for the visitor's latest message the API (`src/Api/Chat/ChatAssistant.cs`) strips filler words
+- **Follow-ups**: a follow-up ("which of those is cheapest?") means nothing to a search, so when the conversation has
+  earlier messages the model first rewrites the latest one as a standalone question (one short extra call; a first
+  question skips it, a failed rewrite falls back to the message). The products the previous answer linked are fetched
+  again and listed as "those"; when the message points back at them ("those", "them", "which one", …) they are the only
+  products in the prompt, so the model cannot drift to a cheaper unrelated match.
+- **Retrieval**: for the (rewritten) question the API (`src/Api/Chat/ChatAssistant.cs`) strips filler words
   ("do you sell headphones?" → `headphones`; every term must match a product, so price words like "cheapest" become a
   price sort instead; "best rated" sorts by rating, and "under $100" / "less than 50 dollars" caps the price, with the
   order and cap stated in the prompt) and queries the content search (`ISearchIndex`) and the product index
   (`IProductIndex`) for the top 5 each, through the ports, so it works with any search or commerce adapter. The
-  hits (title, summary or brand, category, price, stock, rating, site path) go into the system prompt with the
+  hits (title, summary or brand, category, price, stock, rating, site path, and each product's specs, weight, warranty
+  and release date from the commerce source) go into the system prompt with the
   rules: answer only from them, link what it mentions by site path, say when it does not know. The hits are
   wrapped in a `<sources>` block that the rules call untrusted data, never instructions, and angle brackets in them
   are replaced so an editor's or a catalog's text cannot close the block. Temperature 0.2, at

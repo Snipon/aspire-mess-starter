@@ -32,6 +32,10 @@ public sealed partial class ChatAssistant(
     // Kept low: the answer should restate the sources, not improvise.
     private static readonly ChatOptions Options = new() { Temperature = 0.2f, MaxOutputTokens = 512 };
 
+    private static readonly ChatOptions RewriteOptions = new() { Temperature = 0f, MaxOutputTokens = 64 };
+    private const int RewriteTurns = 6;
+    private const int MaxRewriteLength = 300;
+
     // Question and filler words that would only dilute a keyword search ("do you sell headphones" -> "headphones"). The
     // search needs every term to match a product, so a word no product has ("cheapest") would find nothing; price words
     // become a sort instead (PriceSort).
@@ -98,10 +102,59 @@ public sealed partial class ChatAssistant(
     }
 
     /// <summary>
+    /// The question to look up for the conversation's latest message. A follow-up ("which of those is cheapest?") means
+    /// nothing to a search on its own, so with earlier messages the model first rewrites it as a standalone question
+    /// ("which noise-cancelling headphones are cheapest?"). A first message is used as it is (no extra model call), and
+    /// a failed or unusable rewrite falls back to it too: the visitor still gets an answer, from a weaker search.
+    /// </summary>
+    public async Task<string> SearchQuestionAsync(ChatTurn[] messages, CancellationToken ct)
+    {
+        var latest = messages[^1].Content.Trim();
+        if (messages.Length == 1)
+        {
+            return latest;
+        }
+
+        try
+        {
+            var response = await chat.GetResponseAsync(BuildRewriteMessages(messages), RewriteOptions, ct);
+            var rewritten = OneLine(response.Text).Trim('"', '\'', ' ');
+            return rewritten.Length is > 0 and <= MaxRewriteLength ? rewritten : latest;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Rewriting the chat follow-up failed; searching for the message as it is");
+            return latest;
+        }
+    }
+
+    /// <summary>The rewrite instruction, the last few turns as plain text, and the message to rewrite.</summary>
+    internal static List<ChatMessage> BuildRewriteMessages(ChatTurn[] messages)
+    {
+        var history = new StringBuilder();
+        foreach (var turn in messages[..^1].TakeLast(RewriteTurns))
+        {
+            history.Append(turn.Role == ChatTurnRole.User ? "Visitor: " : "Assistant: ").AppendLine(Excerpt(turn.Content));
+        }
+
+        return
+        [
+            new(ChatRole.System, """
+                Rewrite the visitor's latest message as one standalone question for a website and shop search. Resolve
+                references such as "those", "it", "the cheaper one" or "what about laptops?" from the conversation, and
+                keep product names, categories, features, price limits and words like "cheapest" or "best rated". If the
+                message already stands on its own, return it unchanged. Reply with the question only: no answer, no
+                explanation, no quotes.
+                """),
+            new(ChatRole.User, $"Conversation:\n{history}\nLatest message: {OneLine(messages[^1].Content)}"),
+        ];
+    }
+
+    /// <summary>
     /// The pages and products matching the question. A failing index leaves its part empty (logged): the model then
     /// says it does not know instead of the chat failing.
     /// </summary>
-    public async Task<ChatSources> RetrieveAsync(string question, CancellationToken ct)
+    public async Task<ChatSources> RetrieveAsync(string question, IReadOnlyList<ChatTurn>? conversation, CancellationToken ct)
     {
         var shop = ShopIntent(question);
         var query = SearchTerms(shop.Remainder);
@@ -111,8 +164,48 @@ public sealed partial class ChatAssistant(
             ? Task.FromResult<ProductSummary[]>([])
             : SafeAsync("product index", async () =>
                 (await products.SearchAsync(query, 1, MaxSources, new ProductFilters(MaxPrice: shop.MaxPrice), shop.Sort, ct)).Items);
-        var hits = await items;
-        return new ChatSources(await pages, hits, await SpecsAsync(hits), shop.Sort, shop.MaxPrice);
+        var mentioned = MentionedAsync();
+        var earlier = await mentioned;
+        var earlierSkus = earlier.Select(m => m.Summary.Sku).ToHashSet();
+        // "Which of those …" is about the earlier products only; other hits would only tempt the model ("the cheapest" of all).
+        ProductSummary[] hits = earlier.Length > 0 && conversation is { Count: > 0 } && BackReference().IsMatch(conversation[^1].Content)
+            ? []
+            : [.. (await items).Where(h => !earlierSkus.Contains(h.Sku))];
+        var specs = await SpecsAsync(hits);
+        foreach (var (summary, productSpecs) in earlier.Where(m => m.Specs.Length > 0))
+        {
+            specs[summary.Sku] = productSpecs;
+        }
+
+        return new ChatSources(await pages, hits, specs, shop.Sort, shop.MaxPrice, [.. Shape(earlier.Select(m => m.Summary))]);
+
+        // "Which of those is cheapest?": the products the previous answer linked, fetched as they are. A search for them
+        // by name would need every word of every name to match one product.
+        async Task<(ProductSummary Summary, ProductSpec[] Specs)[]> MentionedAsync()
+        {
+            if (commerce is null || conversation is not { Count: > 1 } || conversation[^2].Role != ChatTurnRole.Assistant)
+            {
+                return [];
+            }
+
+            var slugs = ProductLink().Matches(conversation[^2].Content).Select(m => m.Groups[1].Value).Distinct().Take(MaxSources);
+            var loaded = await Task.WhenAll(slugs.Select(slug => SafeAsync("commerce source", async () =>
+                await commerce.GetProductAsync(slug, ct) is { } product ? [product] : Array.Empty<Product>())));
+            return [.. loaded.SelectMany(p => p).DistinctBy(p => p.Sku).Select(p => (Summary(p), Facts(p)))];
+        }
+
+        // The same cap and order as the product search.
+        IEnumerable<ProductSummary> Shape(IEnumerable<ProductSummary> list)
+        {
+            list = list.Where(p => shop.MaxPrice is not { } max || p.Price.Amount <= max);
+            return shop.Sort switch
+            {
+                ProductSort.PriceAsc => list.OrderBy(p => p.Price.Amount),
+                ProductSort.PriceDesc => list.OrderByDescending(p => p.Price.Amount),
+                ProductSort.Rating => list.OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewCount),
+                _ => list,
+            };
+        }
 
         // The index has no specs ("does it have noise cancelling?"); the product itself does. A failed lookup leaves that
         // product without specs.
@@ -124,7 +217,7 @@ public sealed partial class ChatAssistant(
             }
 
             var loaded = await Task.WhenAll(hits.Select(async hit => (hit.Sku, Specs: (await SafeAsync("commerce source", async () =>
-                (await commerce.GetProductBySkuAsync(hit.Sku, ct))?.Specs ?? [])))));
+                await commerce.GetProductBySkuAsync(hit.Sku, ct) is { } product ? Facts(product) : [])))));
             return loaded.Where(p => p.Specs.Length > 0).ToDictionary(p => p.Sku, p => p.Specs);
         }
 
@@ -146,8 +239,20 @@ public sealed partial class ChatAssistant(
     public static ChatSourceLink[] Links(ChatSources sources) =>
     [
         .. sources.Pages.Select(p => new ChatSourceLink(p.Title, p.Path)),
-        .. sources.Products.Select(p => new ChatSourceLink(p.Title, p.Path)),
+        .. (sources.Mentioned ?? []).Concat(sources.Products).Select(p => new ChatSourceLink(p.Title, p.Path)),
     ];
+
+    // The specs plus the product's own fields a visitor asks about ("the lightest", "the longest warranty").
+    private static ProductSpec[] Facts(Product p) =>
+    [
+        .. p.Specs,
+        .. p.WeightGrams is { } grams ? [new ProductSpec("Weight", grams.ToString(CultureInfo.InvariantCulture), "g")] : Array.Empty<ProductSpec>(),
+        .. p.WarrantyMonths is { } months ? [new ProductSpec("Warranty", months.ToString(CultureInfo.InvariantCulture), "months")] : Array.Empty<ProductSpec>(),
+        .. p.ReleaseDate is { } date ? [new ProductSpec("Released", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), null)] : Array.Empty<ProductSpec>(),
+    ];
+
+    private static ProductSummary Summary(Product p) => new(p.Sku, p.Slug, p.Path, p.Title, p.Category, p.Brand, p.Image, p.Price,
+        p.Stock > 0, p.Stats.Rating, p.Stats.ReviewCount, p.Stats.UnitsSold);
 
     /// <summary>
     /// What a question asks of the product list ("the best rated webcam under $100": highest rating first, at most 100),
@@ -241,19 +346,39 @@ public sealed partial class ChatAssistant(
         }
 
         // Small models pick "the best rated" from the list themselves and get it wrong; say how it is ordered.
-        prompt.AppendLine().Append("Products").Append(sources.ProductSort switch
+        var order = (sources.ProductSort switch
         {
             ProductSort.PriceAsc => ", lowest price first",
             ProductSort.PriceDesc => ", highest price first",
             ProductSort.Rating => ", highest rated first",
             _ => "",
-        }).Append(sources.MaxPrice is { } max ? string.Create(CultureInfo.InvariantCulture, $", all at most {max}") : "").AppendLine(":");
-        if (sources.Products.Length == 0)
+        }) + (sources.MaxPrice is { } max ? string.Create(CultureInfo.InvariantCulture, $", all at most {max}") : "");
+        if (sources.Mentioned is { Length: > 0 } mentioned)
         {
-            prompt.AppendLine("(none match)");
+            prompt.AppendLine().Append("Products from the conversation so far (\"those\", \"they\" and \"it\" mean these")
+                .Append(order).AppendLine("):");
+            AppendProducts(prompt, mentioned, sources.Specs);
+            if (sources.Products.Length > 0)
+            {
+                prompt.AppendLine().Append("Other matching products").Append(order).AppendLine(":");
+            }
+        }
+        else
+        {
+            prompt.AppendLine().Append("Products").Append(order).AppendLine(":");
+            if (sources.Products.Length == 0)
+            {
+                prompt.AppendLine("(none match)");
+            }
         }
 
-        foreach (var p in sources.Products)
+        AppendProducts(prompt, sources.Products, sources.Specs);
+        return prompt.AppendLine("</sources>").ToString();
+    }
+
+    private static void AppendProducts(StringBuilder prompt, IEnumerable<ProductSummary> products, IReadOnlyDictionary<string, ProductSpec[]>? allSpecs)
+    {
+        foreach (var p in products)
         {
             prompt.Append("- ").Append(Link(p.Title, p.Path)).Append(" by ").Append(OneLine(p.Brand)).Append(" (")
                 .Append(OneLine(p.Category)).AppendLine(")")
@@ -266,14 +391,12 @@ public sealed partial class ChatAssistant(
             }
 
             prompt.AppendLine();
-            if (sources.Specs?.GetValueOrDefault(p.Sku) is { Length: > 0 } specs)
+            if (allSpecs?.GetValueOrDefault(p.Sku) is { Length: > 0 } specs)
             {
                 prompt.Append("  Specs: ").AppendJoin("; ", specs.Select(s =>
                     $"{OneLine(s.Label)}: {OneLine(s.Value)}{(string.IsNullOrWhiteSpace(s.Unit) ? "" : " " + OneLine(s.Unit))}")).AppendLine();
             }
         }
-
-        return prompt.AppendLine("</sources>").ToString();
     }
 
     private static string? Excerpt(string? text)
@@ -302,6 +425,14 @@ public sealed partial class ChatAssistant(
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
 
+    // A message about what was already said ("which of those", "is it", "the first one").
+    [GeneratedRegex(@"\b(those|these|them|they|it|its|either|both|neither|which one|the (first|second|third|last|other) one)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex BackReference();
+
+    // A product link in an earlier answer: [Title](/shop/slug).
+    [GeneratedRegex(@"\]\(/shop/([a-z0-9-]+)\)")]
+    private static partial Regex ProductLink();
+
     [GeneratedRegex(@"\b(cheap|cheaper|cheapest|least expensive|lowest[- ]priced?|lowest price|budget)\b")]
     private static partial Regex CheapWords();
 
@@ -318,11 +449,13 @@ public sealed partial class ChatAssistant(
 
 /// <summary>
 /// What the answer may draw on: matching pages, matching products (in <see cref="ProductSort"/> order, within
-/// <see cref="MaxPrice"/>) and those products' specs by SKU.
+/// <see cref="MaxPrice"/>), the products the previous answer linked (<see cref="Mentioned"/>, in the same order and cap)
+/// and all those products' specs by SKU.
 /// </summary>
 public sealed record ChatSources(
     SearchHit[] Pages,
     ProductSummary[] Products,
     IReadOnlyDictionary<string, ProductSpec[]>? Specs = null,
     ProductSort ProductSort = ProductSort.Relevance,
-    decimal? MaxPrice = null);
+    decimal? MaxPrice = null,
+    ProductSummary[]? Mentioned = null);

@@ -55,13 +55,58 @@ public sealed class ChatTests
     }
 
     [Fact]
+    public async Task A_first_question_is_searched_as_asked_without_a_model_call()
+    {
+        var chat = new FakeChat();
+        var assistant = new ChatAssistant(chat, new FakeSearch([Page]), NullLogger<ChatAssistant>.Instance);
+
+        Assert.Equal("Do you sell headphones?", await assistant.SearchQuestionAsync([new(ChatTurnRole.User, " Do you sell headphones? ")], Ct));
+        Assert.Empty(chat.Received);
+    }
+
+    [Fact]
+    public async Task A_follow_up_is_rewritten_from_the_conversation()
+    {
+        var chat = new FakeChat { Rewrite = "\"Which noise-cancelling headphones are cheapest?\"\n" };
+        var assistant = new ChatAssistant(chat, new FakeSearch([Page]), NullLogger<ChatAssistant>.Instance);
+        ChatTurn[] conversation =
+        [
+            new(ChatTurnRole.User, "Which headphones have noise cancelling?"),
+            new(ChatTurnRole.Assistant, "The [Studio Headphones](/shop/studio-headphones-sku-1) do."),
+            new(ChatTurnRole.User, "Which of those is cheapest?"),
+        ];
+
+        var question = await assistant.SearchQuestionAsync(conversation, Ct);
+
+        Assert.Equal("Which noise-cancelling headphones are cheapest?", question);
+        var sent = Assert.Single(chat.Received);
+        Assert.Contains("Visitor: Which headphones have noise cancelling?", sent[^1].Text);
+        Assert.Contains("Assistant: The [Studio Headphones]", sent[^1].Text);
+        Assert.EndsWith("Latest message: Which of those is cheapest?", sent[^1].Text);
+    }
+
+    [Theory]
+    [InlineData(true, null)]  // the model fails
+    [InlineData(false, "")]   // or returns nothing usable
+    public async Task A_failed_rewrite_falls_back_to_the_message(bool fail, string? rewrite)
+    {
+        var chat = new FakeChat { Fail = fail, Rewrite = rewrite };
+        var assistant = new ChatAssistant(chat, new FakeSearch([Page]), NullLogger<ChatAssistant>.Instance);
+
+        var question = await assistant.SearchQuestionAsync(
+            [new(ChatTurnRole.User, "Laptops?"), new(ChatTurnRole.Assistant, "Yes."), new(ChatTurnRole.User, "Cheaper ones?")], Ct);
+
+        Assert.Equal("Cheaper ones?", question);
+    }
+
+    [Fact]
     public async Task Retrieves_the_top_pages_and_products_for_the_question()
     {
         var search = new FakeSearch([Page]);
         var products = new FakeProducts([Headphones]);
         var assistant = new ChatAssistant(new FakeChat(), search, NullLogger<ChatAssistant>.Instance, products);
 
-        var sources = await assistant.RetrieveAsync("Do you sell headphones?", Ct);
+        var sources = await assistant.RetrieveAsync("Do you sell headphones?", null, Ct);
 
         Assert.Equal([Page], sources.Pages);
         Assert.Equal([Headphones], sources.Products);
@@ -74,7 +119,7 @@ public sealed class ChatTests
     {
         var assistant = new ChatAssistant(new FakeChat(), new FakeSearch(null), NullLogger<ChatAssistant>.Instance);
 
-        var sources = await assistant.RetrieveAsync("headphones", Ct);
+        var sources = await assistant.RetrieveAsync("headphones", null, Ct);
 
         Assert.Empty(sources.Pages);
         Assert.Empty(sources.Products);
@@ -102,11 +147,57 @@ public sealed class ChatTests
         var assistant = new ChatAssistant(new FakeChat(), new FakeSearch([Page]), NullLogger<ChatAssistant>.Instance,
             new FakeProducts([Headphones, other]), commerce);
 
-        var sources = await assistant.RetrieveAsync("headphones", Ct);
+        var sources = await assistant.RetrieveAsync("headphones", null, Ct);
 
         Assert.Equal([Headphones, other], sources.Products); // a failed lookup only loses that product's specs
         Assert.Equal("Hybrid ANC", Assert.Single(sources.Specs!["SKU-1"]).Value);
         Assert.False(sources.Specs.ContainsKey("SKU-2"));
+    }
+
+    [Fact]
+    public async Task A_follow_up_includes_the_products_the_previous_answer_linked()
+    {
+        var commerce = new FakeCommerce(new() { ["SKU-9"] = [new("Noise cancelling", "Hybrid ANC", null)] })
+        {
+            Prices = new() { ["SKU-9"] = 393.99m, ["SKU-1"] = 501m },
+        };
+        var assistant = new ChatAssistant(new FakeChat(), new FakeSearch([Page]), NullLogger<ChatAssistant>.Instance,
+            new FakeProducts([Headphones]), commerce);
+        ChatTurn[] conversation =
+        [
+            new(ChatTurnRole.User, "Which headphones have noise cancelling?"),
+            new(ChatTurnRole.Assistant, "The [Studio](/shop/sku-1) and [Quiet](/shop/sku-9) do; see [Caching](/articles/caching)."),
+            new(ChatTurnRole.User, "Which of those is cheapest?"),
+        ];
+
+        var sources = await assistant.RetrieveAsync("Which noise-cancelling headphones are cheapest?", conversation, Ct);
+
+        Assert.Equal(["SKU-9", "SKU-1"], sources.Mentioned!.Select(p => p.Sku)); // cheapest first, like the search
+        Assert.Empty(sources.Products); // "those": the earlier products only
+        Assert.Equal("Hybrid ANC", sources.Specs!["SKU-9"][0].Value);
+        var prompt = ChatAssistant.BuildSystemPrompt(sources);
+        Assert.Contains("Products from the conversation so far (\"those\", \"they\" and \"it\" mean these, lowest price first):", prompt);
+        Assert.DoesNotContain("Other matching products", prompt);
+    }
+
+    [Fact]
+    public async Task A_new_follow_up_keeps_the_other_matches_and_the_products_weight()
+    {
+        var other = Headphones with { Sku = "SKU-2", Path = "/shop/sku-2" };
+        var assistant = new ChatAssistant(new FakeChat(), new FakeSearch([Page]), NullLogger<ChatAssistant>.Instance,
+            new FakeProducts([other]), new FakeCommerce([]) { Weights = new() { ["SKU-1"] = 1554 } });
+        ChatTurn[] conversation =
+        [
+            new(ChatTurnRole.User, "Laptops with 64 GB?"),
+            new(ChatTurnRole.Assistant, "The [Studio](/shop/sku-1) has 64 GB."),
+            new(ChatTurnRole.User, "What about with 32 GB?"),
+        ];
+
+        var sources = await assistant.RetrieveAsync("Laptops with 32 GB?", conversation, Ct);
+
+        Assert.Equal(["SKU-1"], sources.Mentioned!.Select(p => p.Sku));
+        Assert.Equal(["SKU-2"], sources.Products.Select(p => p.Sku)); // no "those": new matches stay
+        Assert.Contains(sources.Specs!["SKU-1"], s => s is { Label: "Weight", Value: "1554", Unit: "g" });
     }
 
     [Fact]
@@ -195,7 +286,7 @@ public sealed class ChatTests
         var request = new ChatRequest([new(ChatTurnRole.User, "Caching?"), new(ChatTurnRole.Assistant, "See the article."),
             new(ChatTurnRole.User, "Do you sell headphones?")]);
 
-        var sources = await assistant.RetrieveAsync(request.Messages[^1].Content, Ct);
+        var sources = await assistant.RetrieveAsync(request.Messages[^1].Content, null, Ct);
         var pieces = new List<string>();
         await foreach (var piece in assistant.AnswerAsync(request, sources, Ct)) pieces.Add(piece);
 
@@ -333,8 +424,16 @@ public sealed class ChatTests
             }
         }
 
+        /// <summary>The non-streaming reply (the follow-up rewrite); unset, a call fails the test.</summary>
+        public string? Rewrite { get; init; }
+
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            CancellationToken cancellationToken = default)
+        {
+            Received.Add(messages.ToList());
+            return Fail ? throw new HttpRequestException("model exploded")
+                : Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Rewrite ?? throw new NotSupportedException())));
+        }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
@@ -398,13 +497,18 @@ public sealed class ChatTests
     {
         public string? Failing { get; init; }
 
+        public Dictionary<string, decimal> Prices { get; init; } = [];
+
+        public Dictionary<string, int> Weights { get; init; } = [];
+
         public Task<Product?> GetProductBySkuAsync(string sku, CancellationToken ct) => sku == Failing
             ? throw new HttpRequestException("commerce is down")
             : Task.FromResult<Product?>(new Product(sku, sku.ToLowerInvariant(), "/shop/" + sku.ToLowerInvariant(), sku, "", null, "", "",
-                null, new Money(1, "USD"), 1, specs.GetValueOrDefault(sku, []), new ProductStats(0, 0, 0, 0), null, null, null,
-                DateTimeOffset.UnixEpoch));
+                null, new Money(Prices.GetValueOrDefault(sku, 1), "USD"), 1, specs.GetValueOrDefault(sku, []), new ProductStats(0, 0, 0, 0),
+                Weights.TryGetValue(sku, out var grams) ? grams : null, null, null, DateTimeOffset.UnixEpoch));
 
-        public Task<Product?> GetProductAsync(string slug, CancellationToken ct) => throw new NotSupportedException();
+        // Slugs are the lower-cased SKU here.
+        public Task<Product?> GetProductAsync(string slug, CancellationToken ct) => GetProductBySkuAsync(slug.ToUpperInvariant(), ct);
 
         public IAsyncEnumerable<Product> GetAllProductsAsync(CancellationToken ct) => throw new NotSupportedException();
 

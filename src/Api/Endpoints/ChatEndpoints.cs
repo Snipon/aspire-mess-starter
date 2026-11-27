@@ -67,7 +67,7 @@ public static class ChatEndpoints
     private static async IAsyncEnumerable<SseItem<ChatDelta>> Events(
         ChatAssistant assistant, ChatRequest request, ILogger logger, [EnumeratorCancellation] CancellationToken ct)
     {
-        var sources = await assistant.RetrieveAsync(request.Messages[^1].Content, ct);
+        var sources = await assistant.RetrieveAsync(await assistant.SearchQuestionAsync(request.Messages, ct), request.Messages, ct);
         yield return new SseItem<ChatDelta>(new ChatDelta("", ChatAssistant.Links(sources)), SourcesEvent);
         await using var pieces = assistant.AnswerAsync(request, sources, ct).GetAsyncEnumerator(ct);
         while (true)
